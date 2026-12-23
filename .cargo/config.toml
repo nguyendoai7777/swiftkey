@@ -1,0 +1,3 @@
+[env]
+TMP = { value = ".cargo/tmp", relative = true }
+TEMP = { value = ".cargo/tmp", relative = true }

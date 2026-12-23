@@ -1,0 +1,272 @@
+//! Nhận diện thông minh ngữ cảnh cửa sổ / ô nhập liệu để chống nuốt phím trong trò chơi (LoL, TFT, Steam, Wine)
+//! và tránh xung đột phím `Backspace` bất đồng bộ của extension trong họ trình soạn thảo VS Code / Monaco.
+
+use std::collections::HashSet;
+
+use crate::config::{Config, FocusContext, normalize_app_id, strip_desktop_suffix};
+
+const VSCODE_FAMILY_IDS: &[&str] = &[
+    "code",
+    "com.microsoft.vscode",
+    "code-insiders",
+    "com.microsoft.vscode.insiders",
+    "code-oss",
+    "com.visualstudio.code.oss",
+    "vscodium",
+    "codium",
+    "com.vscodium.codium",
+    "cursor",
+    "anysphere.cursor",
+    "windsurf",
+    "com.codeium.windsurf",
+    "antigravity",
+];
+
+const KNOWN_GAME_PREFIXES: &[&str] = &[
+    "steam_app_",
+    "steam_proton",
+    "net.lutris.",
+    "com.heroicgameslauncher.",
+    "org.prismlauncher.",
+    "org.libretro.retroarch",
+    "org.vinegarhq.sober",
+    "minecraft",
+];
+
+const KNOWN_GAME_IDS: &[&str] = &[
+    "gamescope",
+    "lutris",
+    "heroic",
+    "prismlauncher",
+    "retroarch",
+    "sober",
+    "cs2",
+    "dota2",
+    "hl2_linux",
+    "valheim",
+    "osu!",
+    "riotclientux",
+    "riotclientservices",
+    "leagueclient",
+    "leagueclientux",
+    "league of legends",
+];
+
+/// Kiểm tra cửa sổ hiện tại có thuộc họ trình soạn thảo VS Code / Monaco hay không.
+/// Trong Monaco, các extension (vd `markdown-all-in-one`, `auto-close-tag`) thường gắn lệnh bất đồng bộ lên `Backspace`
+/// thường qua Extension Host IPC gây lệch thứ tự xoá/chèn, trong khi `Shift+Backspace` (`CoreEditingCommands.DeleteLeft`
+/// `secondary: [1025]`) luôn thực thi đồng bộ ngay trong tiến trình Renderer.
+pub fn is_vscode_family(focus: &FocusContext) -> bool {
+    let app = normalize_app_id(&focus.app_id);
+    let wm = normalize_app_id(&focus.wm_class);
+    VSCODE_FAMILY_IDS
+        .iter()
+        .any(|&id| app == id || wm == id)
+}
+
+/// Tự động nhận diện cửa sổ trò chơi (Wine/Lutris `.exe` như LoL/TFT, Steam Proton `steam_app_*`,
+/// mục `.desktop` có `Categories=Game`, tiến trình Wine/Gamescope qua `/proc`, hoặc toàn màn hình không có ô nhập liệu).
+pub fn detect_game_window(
+    focus: &FocusContext,
+    game_desktop_ids: &HashSet<String>,
+) -> Option<String> {
+    if focus.is_overview {
+        return None;
+    }
+    let app = normalize_app_id(&focus.app_id);
+    let wm = normalize_app_id(&focus.wm_class);
+    if app.is_empty() && wm.is_empty() && focus.pid == 0 && !focus.is_fullscreen {
+        return None;
+    }
+
+    // 1. Mọi tiến trình game Windows chạy qua Wine / Proton / Lutris / Bottles (LoL, TFT, Riot...) đều đặt `wm_class` / `app_id` đuôi `.exe`.
+    if is_wine_exe_id(&app) || is_wine_exe_id(&wm) {
+        return Some(pretty_game_label(focus));
+    }
+
+    // 2. Tiền tố & định danh game phổ biến trên Linux (`steam_app_*`, `gamescope`, `cs2`, `dota2`, `minecraft`...).
+    if KNOWN_GAME_PREFIXES
+        .iter()
+        .any(|p| app.starts_with(p) || wm.starts_with(p))
+        || KNOWN_GAME_IDS.iter().any(|&id| app == id || wm == id)
+    {
+        return Some(pretty_game_label(focus));
+    }
+
+    // 3. Đối chiếu danh mục `Categories=Game` từ các tệp `.desktop` cài trên máy.
+    if (!app.is_empty() && game_desktop_ids.contains(&app))
+        || (!wm.is_empty() && game_desktop_ids.contains(&wm))
+    {
+        return Some(pretty_game_label(focus));
+    }
+
+    // 4. Kiểm tra đường dẫn thực thi `/proc/<pid>` nếu GNOME Focus Bridge gửi kèm `pid`.
+    if focus.pid > 0 && is_game_runtime_pid(focus.pid) {
+        return Some(pretty_game_label(focus));
+    }
+
+    // 5. Cửa sổ toàn màn hình mà không có bất kỳ ô nhập văn bản (`text-input` / `IBus`) nào đang mở.
+    if focus.v2_bridge && focus.is_fullscreen && !focus.has_text_focus && !is_vscode_family(focus) {
+        return Some(pretty_game_label(focus));
+    }
+
+    None
+}
+
+/// Kiểm tra có nên tạm ngắt biến đổi Telex ngay trong cửa sổ hiện tại (mà không đổi biểu tượng `VI` ở khay):
+/// - Đang đứng ở ô mật khẩu / mã PIN (`ContentPurpose.PASSWORD` / `PIN` / `HIDDEN_TEXT`).
+/// - Đang ở ứng dụng Wayland nhưng con trỏ không nằm trong bất kỳ ô nhập văn bản nào (vd xem video, canvas, phím tắt đơn).
+pub fn should_suspend_telex_in_widget(config: &Config, focus: Option<&FocusContext>) -> bool {
+    if !config.smart_context {
+        return false;
+    }
+    let Some(f) = focus else {
+        return false;
+    };
+    if !f.v2_bridge || f.is_overview {
+        return false;
+    }
+    if f.is_password {
+        return true;
+    }
+    f.is_wayland && !f.has_text_focus
+}
+
+fn is_wine_exe_id(norm_id: &str) -> bool {
+    norm_id.ends_with(".exe")
+        || norm_id == "wine"
+        || norm_id == "wine64"
+        || norm_id.starts_with("wine-")
+}
+
+fn pretty_game_label(focus: &FocusContext) -> String {
+    if !focus.title.trim().is_empty() {
+        return focus.title.trim().to_owned();
+    }
+    for raw in [&focus.wm_class, &focus.app_id] {
+        let clean = strip_desktop_suffix(raw.trim());
+        let clean = clean
+            .strip_suffix(".exe")
+            .or_else(|| clean.strip_suffix(".EXE"))
+            .unwrap_or(clean);
+        if !clean.is_empty() {
+            return clean.to_owned();
+        }
+    }
+    "Game".to_owned()
+}
+
+#[cfg(target_os = "linux")]
+fn is_game_runtime_pid(pid: u32) -> bool {
+    use std::fs;
+
+    if let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) {
+        let c = comm.trim().to_ascii_lowercase();
+        if c.ends_with(".exe")
+            || matches!(
+                c.as_str(),
+                "wine-preloader" | "wine64-preloader" | "wineserver" | "gamescope" | "reaper"
+            )
+        {
+            return true;
+        }
+    }
+    if let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) {
+        let p = exe.to_string_lossy().to_ascii_lowercase();
+        if p.contains("/steamapps/common/")
+            || p.contains("/compatibilitytools.d/")
+            || p.contains("/proton")
+            || p.ends_with("/wine-preloader")
+            || p.ends_with("/wine64-preloader")
+            || p.ends_with(".exe")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_game_runtime_pid(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_lol_tft_steam_and_desktop_games_automatically() {
+        let mut desktop_games = HashSet::new();
+        desktop_games.insert("com.supergiantgames.hades".to_owned());
+
+        // LoL / TFT chạy qua Wine / Lutris (`WM_CLASS = "league of legends.exe"`)
+        let lol = FocusContext {
+            app_id: String::new(),
+            wm_class: "league of legends.exe".into(),
+            title: "League of Legends (TM) Client".into(),
+            ..FocusContext::default()
+        };
+        assert_eq!(
+            detect_game_window(&lol, &desktop_games).as_deref(),
+            Some("League of Legends (TM) Client")
+        );
+
+        // Steam Proton (`WM_CLASS = "steam_app_570"`)
+        let dota = FocusContext {
+            wm_class: "steam_app_570".into(),
+            title: "Dota 2".into(),
+            ..FocusContext::default()
+        };
+        assert_eq!(detect_game_window(&dota, &desktop_games).as_deref(), Some("Dota 2"));
+
+        // Game từ `.desktop` `Categories=Game;`
+        let hades = FocusContext {
+            app_id: "com.supergiantgames.hades.desktop".into(),
+            title: "Hades".into(),
+            ..FocusContext::default()
+        };
+        assert_eq!(detect_game_window(&hades, &desktop_games).as_deref(), Some("Hades"));
+
+        // Trình duyệt hoặc IDE bình thường không bị nhận nhầm là game
+        let vscode = FocusContext {
+            app_id: "com.microsoft.VSCode.desktop".into(),
+            wm_class: "com.microsoft.VSCode".into(),
+            title: "README.md - Visual Studio Code".into(),
+            v2_bridge: true,
+            is_wayland: true,
+            has_text_focus: true,
+            ..FocusContext::default()
+        };
+        assert!(detect_game_window(&vscode, &desktop_games).is_none());
+        assert!(is_vscode_family(&vscode));
+    }
+
+    #[test]
+    fn suspends_telex_outside_wayland_text_inputs_and_in_password_fields() {
+        let cfg = Config::default();
+
+        let youtube_canvas = FocusContext {
+            app_id: "google-chrome.desktop".into(),
+            wm_class: "google-chrome".into(),
+            v2_bridge: true,
+            is_wayland: true,
+            has_text_focus: false,
+            ..FocusContext::default()
+        };
+        assert!(should_suspend_telex_in_widget(&cfg, Some(&youtube_canvas)));
+
+        let search_input = FocusContext {
+            has_text_focus: true,
+            ..youtube_canvas.clone()
+        };
+        assert!(!should_suspend_telex_in_widget(&cfg, Some(&search_input)));
+
+        let password_box = FocusContext {
+            has_text_focus: true,
+            is_password: true,
+            ..youtube_canvas
+        };
+        assert!(should_suspend_telex_in_widget(&cfg, Some(&password_box)));
+    }
+}

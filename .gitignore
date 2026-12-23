@@ -1,0 +1,5 @@
+/target/
+/.cargo/tmp/*
+!/.cargo/tmp/.gitignore
+/.claude/settings.local.json
+**/*.rs.bk

@@ -1,0 +1,49 @@
+# Workspace của swiftkey: lõi thuần `swiftkey-core`, tiến trình nền `swiftkey` (khay SNI, IPC, Focus Bridge — không GPU)
+# và cửa sổ cấu hình `swiftkey-ui` (GPUI + materiant, đóng là thoát hẳn). Bố cục + luật: `CLAUDE.md`; lộ trình: `ROADMAP.md`.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+# Mã đóng (D-2): không publish, cargo-deny bỏ qua crate nội bộ.
+license = "LicenseRef-swiftkey-proprietary"
+publish = false
+
+[workspace.dependencies]
+swiftkey-core = { path = "crates/core" }
+# Repo anh em trong workspace xdesktop. Font nhúng tĩnh (D-20) tránh lệch dấu tiếng Việt của Ubuntu Sans biến thiên.
+materiant = { path = "../materiant", features = ["font-mona-sans", "font-be-vietnam-pro"] }
+# Inspector kiểu DevTools (D-25): chỉ bản debug, bản release rỗng.
+devtool = { path = "../materiant/devtool" }
+
+futures = "0.3"
+libc = "0.2"
+log = { version = "0.4", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+# Bản vá GPUI của materiant (inspector Ctrl+Shift+I chỉ ở bản debug): `materiant/CLAUDE.md`.
+[patch.crates-io]
+gpui-pre = { path = "../materiant/vendor/gpui-pre" }

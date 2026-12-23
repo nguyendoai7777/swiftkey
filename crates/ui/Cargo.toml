@@ -1,0 +1,23 @@
+[package]
+name = "swiftkey-ui"
+description = "Cửa sổ cấu hình swiftkey-ui (GPUI + materiant): đóng cửa sổ là thoát hẳn để trả sạch RAM nền về 0 MB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "swiftkey-ui"
+path = "src/main.rs"
+
+[dependencies]
+swiftkey-core.workspace = true
+materiant.workspace = true
+devtool.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

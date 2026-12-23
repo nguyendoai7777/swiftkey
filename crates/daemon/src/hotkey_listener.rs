@@ -1,0 +1,484 @@
+//! Luồng thời gian thực `swiftkey-input` (`libc::poll` 0% CPU lúc nghỉ): đọc bàn phím vật lý `/dev/input/event*`,
+//! bắt phím tắt toàn cục, chạy máy trạng thái `TelexEngine` và xuất phím trực tiếp qua `/dev/uinput` không `preedit`.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::mpsc::{self as std_mpsc, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
+
+use swiftkey_core::config::{SnippetEntry, TelexConfig};
+use swiftkey_core::hotkey::Hotkey;
+use swiftkey_core::telex::{TelexEngine, TelexOutput};
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::evdev_keymap::{
+    HotkeyMatcher, KEY_CAPSLOCK, KeyActivityGuard, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
+    decode_input_event, discover_input_candidates, evdev_to_ascii, is_modifier_key,
+};
+use crate::state::DaemonCore;
+use crate::uinput_dev::{
+    EV_KEY, KEY_BACKSPACE, VirtualKeyboard, filter_pointer_buttons_only, query_capslock_led,
+    wait_idle_and_grab,
+};
+
+#[cfg(target_pointer_width = "64")]
+const INPUT_EVENT_SIZE: usize = 24;
+#[cfg(target_pointer_width = "32")]
+const INPUT_EVENT_SIZE: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineRuntimeConfig {
+    pub effective_vi: bool,
+    pub shift_backspace: bool,
+    pub telex: TelexConfig,
+    pub target_hotkey: Option<Hotkey>,
+    pub snippets_enabled: bool,
+    pub snippet_hotkey: Option<Hotkey>,
+    pub snippets: Vec<SnippetEntry>,
+    pub suspended: bool,
+    pub epoch: u64,
+}
+
+enum InputCommand {
+    Update(EngineRuntimeConfig),
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeviceKind {
+    Keyboard { grabbed: bool },
+    Pointer,
+}
+
+struct OpenedDevice {
+    node: u32,
+    file: File,
+    kind: DeviceKind,
+}
+
+pub struct HotkeyHandle {
+    cmd_tx: Sender<InputCommand>,
+    wake_write: OwnedFd,
+    last_sent: EngineRuntimeConfig,
+    join_handle: Option<JoinHandle<()>>,
+}
+
+impl HotkeyHandle {
+    pub fn spawn(core: &DaemonCore, toggle_tx: UnboundedSender<()>) -> Self {
+        let init = snapshot_config(core, 0);
+        let (cmd_tx, cmd_rx) = std_mpsc::channel();
+        let (wake_read, wake_write) = create_wakeup_pipe();
+        let init_clone = init.clone();
+        let handle = thread::Builder::new()
+            .name("swiftkey-input".to_owned())
+            .spawn(move || run_input_thread(init_clone, cmd_rx, wake_read, toggle_tx))
+            .expect("spawn swiftkey-input thread");
+
+        Self {
+            cmd_tx,
+            wake_write,
+            last_sent: init,
+            join_handle: Some(handle),
+        }
+    }
+
+    pub fn sync_from_core(&mut self, core: &DaemonCore, rescan_devices: bool) {
+        let next_epoch = if rescan_devices {
+            self.last_sent.epoch.wrapping_add(1)
+        } else {
+            self.last_sent.epoch
+        };
+        let next = snapshot_config(core, next_epoch);
+        if next != self.last_sent {
+            self.last_sent = next.clone();
+            let _ = self.cmd_tx.send(InputCommand::Update(next));
+            poke_pipe(&self.wake_write);
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        let _ = self.cmd_tx.send(InputCommand::Shutdown);
+        poke_pipe(&self.wake_write);
+        if let Some(handle) = self.join_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for HotkeyHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
+    EngineRuntimeConfig {
+        effective_vi: core.engine_vietnamese(),
+        shift_backspace: core.use_shift_backspace(),
+        telex: core.config.telex.clone(),
+        target_hotkey: core.config.toggle_hotkey.current,
+        snippets_enabled: core.config.snippets_enabled,
+        snippet_hotkey: core.config.snippet_hotkey.current,
+        snippets: core.config.snippets.clone(),
+        suspended: core.hotkeys_suspended,
+        epoch,
+    }
+}
+
+struct EngineLoopState {
+    virtual_kb: Option<VirtualKeyboard>,
+    devices: Vec<OpenedDevice>,
+    matcher: HotkeyMatcher,
+    snippet_matcher: HotkeyMatcher,
+    activity: KeyActivityGuard,
+    telex: TelexEngine,
+    capslock: bool,
+    cfg: EngineRuntimeConfig,
+}
+
+fn run_input_thread(
+    init_cfg: EngineRuntimeConfig,
+    cmd_rx: Receiver<InputCommand>,
+    wake_read: OwnedFd,
+    toggle_tx: UnboundedSender<()>,
+) {
+    let mut st = EngineLoopState {
+        virtual_kb: VirtualKeyboard::open().ok(),
+        devices: Vec::new(),
+        matcher: HotkeyMatcher::default(),
+        snippet_matcher: HotkeyMatcher::default(),
+        activity: KeyActivityGuard::default(),
+        telex: TelexEngine::new(),
+        capslock: false,
+        cfg: init_cfg,
+    };
+    sync_devices(&mut st);
+
+    let mut pollfds: Vec<libc::pollfd> = Vec::with_capacity(16);
+    let mut raw_buf = [0u8; INPUT_EVENT_SIZE * 32];
+
+    loop {
+        pollfds.clear();
+        pollfds.push(libc::pollfd {
+            fd: wake_read.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        for dev in &st.devices {
+            pollfds.push(libc::pollfd {
+                fd: dev.file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+
+        let has_grabbed_kb = st
+            .devices
+            .iter()
+            .any(|d| matches!(d.kind, DeviceKind::Keyboard { grabbed: true }));
+        let timeout_ms = if has_grabbed_kb { 10_000 } else { 2_500 };
+
+        // SAFETY: `pollfds` trỏ tới bộ nhớ hợp lệ suốt thời gian gọi `libc::poll`.
+        let rc = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, timeout_ms) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if rc == 0 {
+            sync_devices(&mut st);
+            continue;
+        }
+
+        if (pollfds[0].revents & (libc::POLLIN | libc::POLLHUP)) != 0
+            && !drain_commands(&wake_read, &cmd_rx, &mut st)
+        {
+            break;
+        }
+
+        let mut closed_any = false;
+        for idx in (0..st.devices.len()).rev() {
+            let revents = pollfds[idx + 1].revents;
+            if (revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                st.devices.remove(idx);
+                closed_any = true;
+                continue;
+            }
+            if (revents & libc::POLLIN) == 0 {
+                continue;
+            }
+            if !read_and_process_device(&mut st, idx, &mut raw_buf, &toggle_tx) {
+                st.devices.remove(idx);
+                closed_any = true;
+            }
+        }
+
+        if closed_any {
+            st.matcher.reset_all();
+            st.snippet_matcher.reset_all();
+            st.activity.reset();
+            st.telex.clear();
+            if let Some(vk) = st.virtual_kb.as_mut() {
+                vk.release_all();
+            }
+        }
+    }
+}
+
+fn drain_commands(
+    wake_read: &OwnedFd,
+    cmd_rx: &Receiver<InputCommand>,
+    st: &mut EngineLoopState,
+) -> bool {
+    let mut scratch = [0u8; 64];
+    // SAFETY: đọc xả ống đánh thức `O_NONBLOCK` trên fd thuộc `wake_read`.
+    unsafe {
+        while libc::read(wake_read.as_raw_fd(), scratch.as_mut_ptr().cast(), scratch.len()) > 0 {}
+    }
+
+    loop {
+        match cmd_rx.try_recv() {
+            Ok(InputCommand::Shutdown) | Err(std_mpsc::TryRecvError::Disconnected) => return false,
+            Err(std_mpsc::TryRecvError::Empty) => return true,
+            Ok(InputCommand::Update(next)) => {
+                if next.effective_vi != st.cfg.effective_vi
+                    || next.suspended
+                    || next.telex != st.cfg.telex
+                {
+                    st.telex.clear();
+                }
+                if next.suspended || next.target_hotkey != st.cfg.target_hotkey {
+                    st.matcher.disarm();
+                }
+                if next.suspended
+                    || !next.snippets_enabled
+                    || next.snippet_hotkey != st.cfg.snippet_hotkey
+                {
+                    st.snippet_matcher.disarm();
+                }
+                let epoch_changed = next.epoch != st.cfg.epoch;
+                st.cfg = next;
+                if epoch_changed {
+                    sync_devices(st);
+                }
+            }
+        }
+    }
+}
+
+fn read_and_process_device(
+    st: &mut EngineLoopState,
+    dev_idx: usize,
+    raw_buf: &mut [u8; INPUT_EVENT_SIZE * 32],
+    toggle_tx: &UnboundedSender<()>,
+) -> bool {
+    let kind = st.devices[dev_idx].kind;
+    loop {
+        match st.devices[dev_idx].file.read(raw_buf) {
+            Ok(0) => return false,
+            Ok(n) => {
+                for chunk in raw_buf[..n].as_chunks::<INPUT_EVENT_SIZE>().0 {
+                    let (ty, code, val) = decode_input_event(chunk);
+                    if ty != EV_KEY {
+                        continue;
+                    }
+                    match kind {
+                        DeviceKind::Pointer => {
+                            if (272..=279).contains(&code) && val == VAL_PRESS {
+                                st.telex.clear();
+                            }
+                        }
+                        DeviceKind::Keyboard { grabbed } => {
+                            process_keyboard_key(st, grabbed, code, val, toggle_tx);
+                        }
+                    }
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+fn process_keyboard_key(
+    st: &mut EngineLoopState,
+    grabbed: bool,
+    code: u16,
+    val: i32,
+    toggle_tx: &UnboundedSender<()>,
+) {
+    if code == KEY_CAPSLOCK && val == VAL_PRESS {
+        st.capslock = !st.capslock;
+    }
+
+    let triggered = st
+        .matcher
+        .feed(code, val, st.cfg.target_hotkey, st.cfg.suspended);
+    if triggered {
+        st.cfg.effective_vi = !st.cfg.effective_vi;
+        st.telex.clear();
+        let _ = toggle_tx.send(());
+        if !is_modifier_key(code) && val == VAL_PRESS {
+            return;
+        }
+    }
+
+    let active_snippet_hk = st
+        .cfg
+        .snippet_hotkey
+        .filter(|_| st.cfg.snippets_enabled && !st.cfg.snippets.is_empty());
+    let snippet_triggered = st
+        .snippet_matcher
+        .feed(code, val, active_snippet_hk, st.cfg.suspended);
+
+    if !grabbed {
+        return;
+    }
+    let Some(vk) = st.virtual_kb.as_mut() else { return };
+
+    if snippet_triggered {
+        if let Some((backspaces, text)) = st.telex.try_expand_snippet(&st.cfg.snippets) {
+            vk.emit_telex_transform(
+                backspaces,
+                &text,
+                st.matcher.phys_mods(),
+                st.capslock,
+                st.cfg.shift_backspace,
+            );
+        }
+        if !is_modifier_key(code) && val == VAL_PRESS {
+            return;
+        }
+    }
+
+    if val == VAL_RELEASE {
+        st.activity.on_release(code);
+        vk.forward_key(code, VAL_RELEASE);
+        return;
+    }
+    if val == VAL_REPEAT {
+        st.telex.clear();
+        vk.forward_key(code, VAL_REPEAT);
+        return;
+    }
+    if val != VAL_PRESS {
+        return;
+    }
+
+    let disp = st.activity.on_press(code, Instant::now());
+    if disp.expired_stale {
+        st.telex.clear();
+    }
+    if disp.bypass_chord {
+        st.telex.clear();
+        vk.forward_key(code, VAL_PRESS);
+        return;
+    }
+
+    let mods = st.matcher.current_mods();
+    if st.cfg.suspended || mods.ctrl || mods.alt || mods.meta {
+        if (mods.ctrl || mods.alt || mods.meta) && !is_modifier_key(code) {
+            st.telex.clear();
+        }
+        vk.forward_key(code, VAL_PRESS);
+        return;
+    }
+
+    if !st.cfg.effective_vi {
+        if code == KEY_BACKSPACE {
+            st.telex.on_backspace();
+        } else if !is_modifier_key(code) && code != KEY_CAPSLOCK {
+            if let Some(ch) = evdev_to_ascii(code, mods.shift, st.capslock) {
+                st.telex.feed_raw_char(ch);
+            } else {
+                st.telex.clear();
+            }
+        }
+        vk.forward_key(code, VAL_PRESS);
+        return;
+    }
+
+    if code == KEY_BACKSPACE {
+        st.telex.on_backspace();
+        vk.forward_key(code, VAL_PRESS);
+    } else if is_modifier_key(code) || code == KEY_CAPSLOCK {
+        vk.forward_key(code, VAL_PRESS);
+    } else if let Some(ch) = evdev_to_ascii(code, mods.shift, st.capslock) {
+        match st.telex.feed_char(ch, &st.cfg.telex) {
+            TelexOutput::PassThrough => vk.forward_key(code, VAL_PRESS),
+            TelexOutput::Transform { backspaces, text } => {
+                vk.emit_telex_transform(
+                    backspaces,
+                    &text,
+                    st.matcher.phys_mods(),
+                    st.capslock,
+                    st.cfg.shift_backspace,
+                );
+            }
+        }
+    } else {
+        st.telex.clear();
+        vk.forward_key(code, VAL_PRESS);
+    }
+}
+
+fn sync_devices(st: &mut EngineLoopState) {
+    if st.virtual_kb.is_none()
+        && let Ok(vk) = VirtualKeyboard::open()
+    {
+        st.virtual_kb = Some(vk);
+        st.devices
+            .retain(|d| !matches!(d.kind, DeviceKind::Keyboard { grabbed: false }));
+    }
+
+    let candidates = discover_input_candidates(|node| st.devices.iter().any(|d| d.node == node));
+    for (node, dev_path, is_kb) in candidates {
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&dev_path)
+        else {
+            continue;
+        };
+        if is_kb {
+            if query_capslock_led(&file) {
+                st.capslock = true;
+            }
+            if st.virtual_kb.is_some() {
+                if wait_idle_and_grab(&file).is_ok() {
+                    st.devices
+                        .push(OpenedDevice { node, file, kind: DeviceKind::Keyboard { grabbed: true } });
+                }
+            } else {
+                st.devices
+                    .push(OpenedDevice { node, file, kind: DeviceKind::Keyboard { grabbed: false } });
+            }
+        } else {
+            filter_pointer_buttons_only(&file);
+            st.devices
+                .push(OpenedDevice { node, file, kind: DeviceKind::Pointer });
+        }
+    }
+}
+
+fn create_wakeup_pipe() -> (OwnedFd, OwnedFd) {
+    let mut fds = [0i32; 2];
+    // SAFETY: `libc::pipe2` điền cặp fd hợp lệ có cờ `O_NONBLOCK | O_CLOEXEC`.
+    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    assert!(rc == 0, "create wakeup pipe");
+    // SAFETY: hai fd vừa tạo thuộc quyền sở hữu duy nhất của cặp `OwnedFd` này.
+    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+}
+
+fn poke_pipe(write_fd: &OwnedFd) {
+    let byte = [1u8; 1];
+    // SAFETY: ghi 1 byte không chặn vào đầu ghi của ống đánh thức.
+    unsafe {
+        let _ = libc::write(write_fd.as_raw_fd(), byte.as_ptr().cast(), 1);
+    }
+}

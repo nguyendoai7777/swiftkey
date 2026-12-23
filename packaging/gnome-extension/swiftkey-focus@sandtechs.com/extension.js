@@ -1,0 +1,241 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const BRIDGE_IFACE = `
+<node>
+  <interface name="com.sandtechs.SwiftkeyBridge">
+    <method name="GetState">
+      <arg type="s" direction="out" name="appId"/>
+      <arg type="s" direction="out" name="wmClass"/>
+      <arg type="s" direction="out" name="title"/>
+      <arg type="b" direction="out" name="isOverview"/>
+    </method>
+    <method name="GetStateV2">
+      <arg type="s" direction="out" name="appId"/>
+      <arg type="s" direction="out" name="wmClass"/>
+      <arg type="s" direction="out" name="title"/>
+      <arg type="b" direction="out" name="isOverview"/>
+      <arg type="u" direction="out" name="pid"/>
+      <arg type="b" direction="out" name="isWayland"/>
+      <arg type="b" direction="out" name="hasTextFocus"/>
+      <arg type="b" direction="out" name="isPassword"/>
+      <arg type="b" direction="out" name="isFullscreen"/>
+    </method>
+    <method name="ListWindows">
+      <arg type="a(ssss)" direction="out" name="windows"/>
+    </method>
+  </interface>
+</node>`;
+
+export default class SwiftkeyFocusExtension extends Extension {
+    enable() {
+        this._signals = [];
+        this._ibusSignals = [];
+        this._trackedWin = null;
+        this._trackedWinSig = 0;
+        this._x11TextFocus = false;
+        this._lastKey = '';
+
+        this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(BRIDGE_IFACE, this);
+        this._dbusImpl.export(Gio.DBus.session, '/com/sandtechs/SwiftkeyBridge');
+        this._ownerId = Gio.bus_own_name_on_connection(
+            Gio.DBus.session,
+            'com.sandtechs.SwiftkeyBridge',
+            Gio.BusNameOwnerFlags.REPLACE,
+            null,
+            null,
+        );
+
+        const push = () => this._pushFocus();
+        this._signals.push([
+            global.display,
+            global.display.connect('notify::focus-window', () => {
+                this._x11TextFocus = false;
+                this._watchFocusedWindow(global.display.focus_window);
+                this._pushFocus();
+            }),
+        ]);
+        this._signals.push([Main.overview, Main.overview.connect('showing', push)]);
+        this._signals.push([Main.overview, Main.overview.connect('hidden', push)]);
+
+        const im = Main.inputMethod;
+        if (im) {
+            this._origImUpdate = im.update;
+            this._origImReset = im._fullReset;
+            im.update = (...args) => {
+                const ret = this._origImUpdate.apply(im, args);
+                this._pushFocus();
+                return ret;
+            };
+            im._fullReset = (...args) => {
+                const ret = this._origImReset.apply(im, args);
+                this._pushFocus();
+                return ret;
+            };
+            this._signals.push([im, im.connect('notify::content-purpose', push)]);
+            this._signals.push([im, im.connect('notify::content-hints', push)]);
+            this._signals.push([im, im.connect('cursor-location-changed', push)]);
+        }
+
+        const ibusMgr = IBusManager.getIBusManager();
+        if (ibusMgr) {
+            this._ibusSignals.push([
+                ibusMgr,
+                ibusMgr.connect('focus-in', () => {
+                    this._x11TextFocus = true;
+                    this._pushFocus();
+                }),
+            ]);
+            this._ibusSignals.push([
+                ibusMgr,
+                ibusMgr.connect('focus-out', () => {
+                    this._x11TextFocus = false;
+                    this._pushFocus();
+                }),
+            ]);
+        }
+
+        this._watchFocusedWindow(global.display.focus_window);
+        this._pushFocus();
+    }
+
+    disable() {
+        this._watchFocusedWindow(null);
+        const im = Main.inputMethod;
+        if (im) {
+            if (this._origImUpdate) {
+                im.update = this._origImUpdate;
+                this._origImUpdate = null;
+            }
+            if (this._origImReset) {
+                im._fullReset = this._origImReset;
+                this._origImReset = null;
+            }
+        }
+        for (const [obj, id] of this._signals) {
+            obj.disconnect(id);
+        }
+        this._signals = [];
+        for (const [obj, id] of this._ibusSignals) {
+            obj.disconnect(id);
+        }
+        this._ibusSignals = [];
+
+        if (this._ownerId) {
+            Gio.bus_unown_name(this._ownerId);
+            this._ownerId = 0;
+        }
+        if (this._dbusImpl) {
+            this._dbusImpl.unexport();
+            this._dbusImpl = null;
+        }
+    }
+
+    _watchFocusedWindow(win) {
+        if (this._trackedWin && this._trackedWinSig) {
+            this._trackedWin.disconnect(this._trackedWinSig);
+        }
+        this._trackedWin = win || null;
+        this._trackedWinSig = this._trackedWin
+            ? this._trackedWin.connect('notify::fullscreen', () => this._pushFocus())
+            : 0;
+    }
+
+    _readFocusV2() {
+        const isOverview = Boolean(Main.overview.visibleTarget || Main.overview.visible);
+        const win = global.display.focus_window;
+        if (!win) {
+            return ['', '', '', isOverview, 0, false, false, false, false];
+        }
+        const tracker = Shell.WindowTracker.get_default();
+        const app = tracker.get_window_app(win);
+        const appId = app ? (app.get_id() || '') : '';
+        const wmClass = win.get_wm_class() || '';
+        const title = win.get_title() || '';
+        const pid = Math.max(0, win.get_pid() | 0) >>> 0;
+        const isWayland = win.get_client_type() === Meta.WindowClientType.WAYLAND;
+        const isFullscreen = Boolean(win.is_fullscreen());
+
+        const im = Main.inputMethod;
+        const waylandImFocus = Boolean(im && im.currentFocus !== null);
+        const hasTextFocus = isWayland
+            ? waylandImFocus
+            : Boolean(waylandImFocus || this._x11TextFocus);
+
+        const purpose = im ? im.contentPurpose : 0;
+        const hints = im ? im.contentHints : 0;
+        const isPassword = Boolean(
+            purpose === Clutter.InputContentPurpose.PASSWORD ||
+                purpose === Clutter.InputContentPurpose.PIN ||
+                (hints & Clutter.InputContentHintFlags.HIDDEN_TEXT) !== 0,
+        );
+
+        return [
+            appId,
+            wmClass,
+            title,
+            isOverview,
+            pid,
+            isWayland,
+            hasTextFocus,
+            isPassword,
+            isFullscreen,
+        ];
+    }
+
+    _pushFocus() {
+        const state = this._readFocusV2();
+        const key = JSON.stringify(state);
+        if (key === this._lastKey) {
+            return;
+        }
+        this._lastKey = key;
+        Gio.DBus.session.call(
+            'com.sandtechs.Swiftkey',
+            '/com/sandtechs/SwiftkeyFocus',
+            'com.sandtechs.SwiftkeyFocus',
+            'NotifyFocusV2',
+            new GLib.Variant('(sssbubbbb)', state),
+            null,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            500,
+            null,
+            null,
+        );
+    }
+
+    GetState() {
+        const [appId, wmClass, title, isOverview] = this._readFocusV2();
+        return [appId, wmClass, title, isOverview];
+    }
+
+    GetStateV2() {
+        return this._readFocusV2();
+    }
+
+    ListWindows() {
+        const tracker = Shell.WindowTracker.get_default();
+        const out = [];
+        for (const actor of global.get_window_actors()) {
+            const win = actor.get_meta_window();
+            if (!win || win.is_skip_taskbar()) {
+                continue;
+            }
+            const app = tracker.get_window_app(win);
+            const appId = app ? (app.get_id() || '') : '';
+            const name = app ? (app.get_name() || '') : '';
+            const wmClass = win.get_wm_class() || '';
+            const title = win.get_title() || '';
+            if (appId || wmClass) {
+                out.push([appId, name, wmClass, title]);
+            }
+        }
+        return out;
+    }
+}
