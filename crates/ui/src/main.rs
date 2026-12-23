@@ -1,6 +1,7 @@
 //! Điểm vào của `swiftkey-ui`: mở cửa sổ cấu hình (GPUI + materiant + devtool) và thoát hẳn khi đóng (0 MB RAM nền).
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Daemon không có console: bản debug để kiểu console thì mỗi lần mở cửa sổ cài đặt kèm một cửa sổ đen.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app_picker;
 mod daemon_link;

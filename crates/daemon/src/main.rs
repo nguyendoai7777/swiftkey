@@ -1,7 +1,7 @@
 //! Điểm vào của `swiftkey` (daemon nền siêu nhẹ). Linux: IPC Unix socket, khay SNI, GNOME Focus Bridge ở đây; Windows: `windows/`.
 
-// Bản phát hành chạy nền, không mở cửa sổ console; bản debug giữ console để xem log.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Chạy nền, không mở cửa sổ console — kể cả bản debug, vì nó cũng tự mở cùng Windows được.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(any(target_os = "linux", windows))]
 mod engine_config;
@@ -37,6 +37,10 @@ use swiftkey_core::paths::SystemHealth;
 use windows::run_daemon;
 
 fn main() {
+    // Bản debug chạy từ terminal (`start.sh`) vẫn in log và nhận Ctrl+C ở terminal đó.
+    #[cfg(all(windows, debug_assertions))]
+    windows::attach_parent_console();
+
     let mut autostart = false;
     let mut replace = false;
     for arg in env::args().skip(1) {

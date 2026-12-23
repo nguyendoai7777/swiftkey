@@ -38,7 +38,7 @@ pub enum DaemonEvent {
     Tray(TrayAction),
 }
 
-/// Bản phát hành không có console riêng: mượn console của terminal đang gọi (`swiftkey status`) để in kết quả.
+/// Exe không có console riêng: mượn console của terminal đang gọi (`swiftkey status`) để in kết quả.
 pub fn attach_parent_console() {
     // SAFETY: không có điều kiện trước; không có console cha hoặc đã có console thì chỉ trả lỗi.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
