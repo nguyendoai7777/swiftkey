@@ -101,8 +101,12 @@ pub fn render_general_page(
         ))
         .child(setting_switch_row(
             "sw-smart-context",
-            i18n.t("general.smart_context"),
-            Some(i18n.t("general.smart_context_desc")),
+            i18n.t(if cfg!(windows) { "general.game_keys" } else { "general.smart_context" }),
+            Some(i18n.t(if cfg!(windows) {
+                "general.game_keys_desc"
+            } else {
+                "general.smart_context_desc"
+            })),
             cfg.smart_context,
             cx.listener(|this, on: &bool, _, cx| {
                 let on = *on;

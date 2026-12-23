@@ -1,7 +1,8 @@
-//! Chốt chặn trong trận: phím kỹ năng luôn tới game nguyên vẹn, chỉ khi khung chat mở mới được bỏ dấu / gõ tắt.
+//! Trong trận vẫn ở chế độ VI, nhưng chỉ khi khung chat mở mới bỏ dấu / gõ tắt: lúc đánh thì không phát thêm phím nào vào game.
 //!
 //! Không đọc được khung chat của game, nên suy từ phím: LoL, TFT, AoE đều mở chat bằng `Enter`, gửi / đóng bằng `Enter` hoặc
-//! `Esc`. Suy sai thì tự khép sau [`CHAT_IDLE`].
+//! `Esc`. Suy sai thì tự khép sau [`CHAT_IDLE`], và cũng không mất phím:
+//! `KeyEngine` không nuốt phím nào khi `in_game`.
 
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use crate::evdev_keymap::{KEY_CAPSLOCK, is_modifier_key};
 const KEY_ESC: u16 = 1;
 const KEY_ENTER: u16 = 28;
 const KEY_KP_ENTER: u16 = 96;
-const CHAT_IDLE: Duration = Duration::from_secs(10);
+const CHAT_IDLE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Default)]
 pub struct GameChatGate {

@@ -36,6 +36,8 @@ pub struct KeyOutcome {
     /// Nuốt phím vật lý, không cho tới ứng dụng.
     pub swallow: bool,
     pub toggled: bool,
+    from_hotkey: bool,
+    /// `swallow` = false ⇒ phím gốc vẫn tới ứng dụng, chỉ được phát chuỗi này SAU khi nó tới.
     pub replacement: Option<Replacement>,
 }
 
@@ -130,7 +132,7 @@ impl KeyEngine {
             let toggled = self.feed_hotkeys(key.code, VAL_RELEASE, true).0;
             self.activity.on_release(key.code);
             let swallow = std::mem::take(&mut self.swallowed[slot]);
-            return KeyOutcome { swallow, toggled, replacement: None };
+            return KeyOutcome { swallow, toggled, ..KeyOutcome::default() };
         }
 
         let repeat = self.last_down[slot]
@@ -146,7 +148,16 @@ impl KeyEngine {
             return KeyOutcome::default();
         }
 
-        let outcome = self.on_press(key);
+        let mut outcome = self.on_press(key);
+        if self.cfg.in_game && outcome.swallow {
+            outcome.swallow = false;
+            // Ký tự của phím gốc đã hiện trong khung chat ⇒ xoá thêm một. Phím tắt thì không sinh ký tự.
+            if let Some(rep) = outcome.replacement.as_mut()
+                && !outcome.from_hotkey
+            {
+                rep.backspaces = rep.backspaces.saturating_add(1);
+            }
+        }
         self.swallowed[slot] = outcome.swallow;
         outcome
     }
@@ -178,7 +189,9 @@ impl KeyEngine {
         }
         if snippet {
             return match self.telex.try_expand_snippet(&self.cfg.snippets) {
-                Some((backspaces, text)) => KeyOutcome::replace(backspaces, text),
+                Some((backspaces, text)) => {
+                    KeyOutcome { from_hotkey: true, ..KeyOutcome::replace(backspaces, text) }
+                }
                 None => KeyOutcome::swallowed(),
             };
         }
@@ -238,6 +251,7 @@ mod tests {
         now: Instant,
         screen: String,
         toggles: usize,
+        reached_app: usize,
     }
 
     impl Bench {
@@ -260,24 +274,26 @@ mod tests {
                 suspended: false,
                 epoch: 0,
             });
-            Self { engine, now: Instant::now(), screen: String::new(), toggles: 0 }
+            Self { engine, now: Instant::now(), screen: String::new(), toggles: 0, reached_app: 0 }
         }
 
         fn key(&mut self, code: u16, down: bool) -> KeyOutcome {
             self.now += Duration::from_millis(20);
             let out = self.engine.on_key(KeyInput { code, down, capslock: false, now: self.now });
             self.toggles += usize::from(out.toggled);
-            if let Some(r) = &out.replacement {
-                for _ in 0..r.backspaces {
-                    self.screen.pop();
-                }
-                self.screen.push_str(&r.text);
-            } else if down && !out.swallow {
+            if down && !out.swallow {
+                self.reached_app += 1;
                 if code == KEY_BACKSPACE {
                     self.screen.pop();
                 } else if let Some(c) = evdev_to_ascii(code, false, false) {
                     self.screen.push(c);
                 }
+            }
+            if let Some(r) = &out.replacement {
+                for _ in 0..r.backspaces {
+                    self.screen.pop();
+                }
+                self.screen.push_str(&r.text);
             }
             out
         }
@@ -357,7 +373,7 @@ mod tests {
         assert!(!b.key(31, false).swallow, "release follows the repeated press");
     }
 
-    /// Ép VI ngay trong trận (lỡ bấm Ctrl+Shift): phím kỹ năng vẫn phải tới game đủ, đúng thứ tự.
+    /// VI trong trận: phím kỹ năng tới game đủ, đúng thứ tự, không kèm phím phát thêm.
     #[test]
     fn skill_keys_are_never_swallowed_in_a_match() {
         let mut b = Bench::new(true);
@@ -375,6 +391,27 @@ mod tests {
         b.engine.cfg.in_game = true;
         b.text("dd\ndduwowngf giuwax\ndd");
         assert_eq!(b.screen, "dd\nđường giữa\ndd");
+    }
+
+    /// Đoán sai là chat đang mở (Enter không mở chat): vẫn không mất phím nào.
+    #[test]
+    fn wrongly_guessed_chat_still_delivers_every_key() {
+        let mut b = Bench::new(true);
+        b.engine.cfg.in_game = true;
+        let keys = "\nddereefasaw";
+        b.text(keys);
+        assert_eq!(b.reached_app, keys.len());
+        assert_ne!(b.screen, keys, "accents were applied after the keys arrived");
+    }
+
+    #[test]
+    fn snippet_expands_in_chat_without_swallowing_the_hotkey() {
+        let mut b = Bench::new(true);
+        b.engine.cfg.in_game = true;
+        b.text("\nkbg");
+        b.key(CTRL, true);
+        assert!(!b.key(F1, true).swallow);
+        assert_eq!(b.screen, "\nkhông bao giờ");
     }
 
     #[test]

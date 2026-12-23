@@ -40,6 +40,8 @@ bypass_urls = "Tự ngắt dấu khi gõ URL & đường dẫn"
 bypass_urls_desc = "Giữ nguyên chuỗi có /, :, @, .com để bấm Enter chọn gợi ý ngay"
 smart_context = "Tự tắt dấu trong trò chơi & ngoài ô nhập liệu"
 smart_context_desc = "Không nuốt phím kỹ năng, phím tắt (LoL, TFT, Steam, vùng không nhập chữ) mà không cần thêm từng ứng dụng"
+game_keys = "Không nuốt phím trong trò chơi"
+game_keys_desc = "LoL, TFT, AoE: phím kỹ năng luôn tới game, vẫn gõ tiếng Việt trong khung chat (mở bằng Enter)"
 
 ui_card_title = "Giao diện & hệ thống"
 ui_card_desc = "Đóng cửa sổ cài đặt sẽ giải phóng hoàn toàn tiến trình giao diện khỏi RAM."

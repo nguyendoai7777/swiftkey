@@ -15,6 +15,7 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
+    use std::cell::Cell;
     use std::mem::size_of;
     use std::ptr::{null, null_mut};
     use std::time::{Duration, Instant};
@@ -22,12 +23,12 @@ mod probe {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-        MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VkKeyScanW,
+        MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VkKeyScanW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetForegroundWindow,
         GetWindowTextW, MSG, PM_REMOVE, PeekMessageW, SW_MINIMIZE, SW_RESTORE,
-        SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WM_KEYDOWN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     const KEY_GAP: Duration = Duration::from_millis(30);
@@ -38,6 +39,10 @@ mod probe {
         ("ass", "as"),
     ];
 
+    thread_local! {
+        static LETTERS_SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
     pub fn run() -> i32 {
         let at: Vec<i32> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
         let (x, y) = (at.first().copied().unwrap_or(100), at.get(1).copied().unwrap_or(100));
@@ -45,6 +50,12 @@ mod probe {
         pump(Duration::from_millis(500));
 
         let mut failed = 0;
+        if std::env::args().any(|a| a == "game") {
+            failed = run_as_game(hwnd);
+            // SAFETY: cửa sổ của luồng này.
+            unsafe { DestroyWindow(hwnd) };
+            return failed;
+        }
         for (keys, want) in CASES {
             failed += check(hwnd, keys, want, || type_text(hwnd, keys));
         }
@@ -53,6 +64,22 @@ mod probe {
         failed += check(hwnd, "Ctrl+Shift as", "á", || chord(hwnd) && type_text(hwnd, "as"));
         // SAFETY: cửa sổ của luồng này.
         unsafe { DestroyWindow(hwnd) };
+        failed
+    }
+
+    /// Như trong trận: ngoài khung chat chữ ra thô, sau Enter thì có dấu, và lúc nào cũng nhận đủ phím.
+    fn run_as_game(hwnd: HWND) -> i32 {
+        let mut failed = check(hwnd, "skills", "ddereefasaw", || type_text(hwnd, "ddereefasaw"));
+        for (keys, want) in CASES {
+            LETTERS_SEEN.set(0);
+            failed += check(hwnd, keys, want, || {
+                send(hwnd, VK_RETURN, false) && send(hwnd, VK_RETURN, true) && type_text(hwnd, keys)
+            });
+            let sent = keys.bytes().filter(u8::is_ascii_alphabetic).count();
+            let seen = LETTERS_SEEN.get();
+            println!("     keys delivered {seen}/{sent}");
+            failed += i32::from(seen != sent);
+        }
         failed
     }
 
@@ -95,6 +122,9 @@ mod probe {
             unsafe {
                 let mut msg: MSG = std::mem::zeroed();
                 while PeekMessageW(&raw mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_KEYDOWN && (0x41..=0x5a).contains(&msg.wParam) {
+                        LETTERS_SEEN.set(LETTERS_SEEN.get() + 1);
+                    }
                     TranslateMessage(&raw const msg);
                     DispatchMessageW(&raw const msg);
                 }

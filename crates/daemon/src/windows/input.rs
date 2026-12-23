@@ -21,21 +21,23 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
-    HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG, PM_NOREMOVE,
-    PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_MOUSEMOVE, WM_QUIT,
+    HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, KillTimer, MSG, PM_NOREMOVE,
+    PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_MOUSEMOVE, WM_QUIT, WM_TIMER,
 };
 
 use super::DaemonEvent;
 use super::focus;
-use super::key_engine::{KeyEngine, KeyInput};
+use super::key_engine::{KeyEngine, KeyInput, Replacement};
 use super::keymap::scan_to_evdev;
 use super::output::{OWN_INPUT_TAG, send_replacement};
 use crate::engine_config::{EngineRuntimeConfig, snapshot_config};
-use crate::evdev_keymap::is_modifier_key;
+use crate::evdev_keymap::{HeldPhysMods, is_modifier_key};
 use crate::state::DaemonCore;
 
 const WM_CONFIG_CHANGED: u32 = WM_APP + 1;
+/// Chờ phím gốc vào hàng đợi của game rồi mới phát chuỗi thay thế (mức nhỏ nhất `SetTimer` nhận).
+const LATE_REPLACEMENT_MS: u32 = 10;
 /// Ctrl trái giả mà Windows chèn trước AltGr.
 const FAKE_SCAN_BIT: u32 = 0x200;
 
@@ -45,6 +47,8 @@ struct HookState {
     engine: KeyEngine,
     events: UnboundedSender<DaemonEvent>,
     mouse_hook: HHOOK,
+    /// Chuỗi thay thế chờ phím gốc tới nơi, kèm mã hẹn giờ.
+    late: Option<(Replacement, usize)>,
     accept_injected: bool,
 }
 
@@ -111,6 +115,7 @@ fn run_input_thread(
             engine: KeyEngine::new(current()),
             events,
             mouse_hook: null_mut(),
+            late: None,
             accept_injected: accept_injected_keys(),
         });
     });
@@ -143,6 +148,10 @@ fn run_input_thread(
             if msg.hwnd.is_null() && msg.message == WM_CONFIG_CHANGED {
                 let next = current();
                 with_state(|st| st.engine.apply_config(next));
+            } else if msg.hwnd.is_null() && msg.message == WM_TIMER {
+                if let Some(late) = with_state(HookState::take_late).flatten() {
+                    late.send();
+                }
             } else {
                 DispatchMessageW(&raw const msg);
             }
@@ -175,6 +184,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && wparam as u32 != WM_MOUSEMOVE {
         with_state(|st| {
+            st.take_late();
             st.engine.forget_word();
             st.set_mouse_watch(false);
         });
@@ -197,11 +207,24 @@ unsafe extern "system" fn foreground_changed(
 
 fn report_focus(hwnd: HWND) {
     with_state(|st| {
+        st.take_late();
         st.engine.on_window_change();
         st.set_mouse_watch(false);
     });
     if let Some(window) = focus::describe(hwnd) {
         with_state(|st| st.events.send(DaemonEvent::Focus(window)));
+    }
+}
+
+struct LateReplacement {
+    rep: Replacement,
+    held: HeldPhysMods,
+    shift_backspace: bool,
+}
+
+impl LateReplacement {
+    fn send(&self) {
+        send_replacement(&self.rep, self.held, self.shift_backspace);
     }
 }
 
@@ -217,6 +240,11 @@ impl HookState {
             return false;
         }
 
+        // Phím trước chắc chắn đã tới nơi; phát nốt ngay để không lẫn sau phím này.
+        if let Some(late) = self.take_late() {
+            late.send();
+        }
+
         let code = scan_to_evdev(key.scanCode, key.flags & LLKHF_EXTENDED != 0);
         let down = key.flags & LLKHF_UP == 0;
         if down {
@@ -229,7 +257,9 @@ impl HookState {
             let _ = self.events.send(DaemonEvent::Toggle);
         }
         let mut swallow = out.swallow;
-        if let Some(rep) = &out.replacement
+        if let Some(rep) = out.replacement.as_ref().filter(|_| !swallow) {
+            self.schedule_late(rep.clone());
+        } else if let Some(rep) = &out.replacement
             && !send_replacement(rep, self.engine.held_mods(), self.engine.cfg.shift_backspace)
         {
             self.engine.forget_word();
@@ -237,6 +267,23 @@ impl HookState {
         }
         self.set_mouse_watch(self.engine.has_pending_text());
         swallow
+    }
+
+    fn schedule_late(&mut self, rep: Replacement) {
+        // SAFETY: hẹn giờ không gắn cửa sổ, `WM_TIMER` về vòng thông điệp của luồng này.
+        let timer = unsafe { SetTimer(null_mut(), 0, LATE_REPLACEMENT_MS, None) };
+        self.late = Some((rep, timer));
+    }
+
+    fn take_late(&mut self) -> Option<LateReplacement> {
+        let (rep, timer) = self.late.take()?;
+        // SAFETY: mã do `SetTimer` trên luồng này trả về.
+        unsafe { KillTimer(null_mut(), timer) };
+        Some(LateReplacement {
+            rep,
+            held: self.engine.held_mods(),
+            shift_backspace: self.engine.cfg.shift_backspace,
+        })
     }
 
     /// Lúc hook chạy, `GetAsyncKeyState` chưa tính phím hiện tại ⇒ bỏ qua `current`.

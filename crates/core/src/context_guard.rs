@@ -47,7 +47,7 @@ const KNOWN_GAME_PREFIXES: &[&str] = &[
 /// Bản phát hành của mọi game Unreal Engine: `<tên>-Win64-Shipping`, `<tên>-WinGDK-Shipping`.
 const UNREAL_SHIPPING_SUFFIX: &str = "-shipping";
 
-/// Cửa sổ ngoài trận (đăng nhập, sảnh, thư viện): vẫn tự chuyển EN, nhưng ô chat luôn mở nên không theo nhịp Enter của trận.
+/// Cửa sổ ngoài trận (đăng nhập, sảnh, thư viện): ô chat luôn mở và không có phím kỹ năng, nên không theo nhịp Enter của trận.
 const GAME_LAUNCHER_IDS: &[&str] = &[
     "lutris",
     "heroic",
@@ -154,6 +154,12 @@ pub fn is_game_launcher(focus: &FocusContext) -> bool {
         let id = normalize_app_id(raw);
         GAME_LAUNCHER_IDS.contains(&id.strip_suffix(".exe").unwrap_or(&id))
     })
+}
+
+/// Cửa sổ đăng nhập của Riot (`Riot Client`, `RiotClientUx`, `RiotClientServices`).
+pub fn is_riot_login(focus: &FocusContext) -> bool {
+    let id = normalize_app_id(&focus.app_id);
+    id.starts_with("riot client") || id.starts_with("riotclient")
 }
 
 /// Kiểm tra có nên tạm ngắt biến đổi Telex ngay trong cửa sổ hiện tại (mà không đổi biểu tượng `VI` ở khay):

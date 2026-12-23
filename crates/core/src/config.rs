@@ -349,6 +349,8 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
 pub struct RuntimeMode {
     focus: Option<FocusContext>,
     exclusion: Option<ExclusionMatch>,
+    /// Đang trong trận (không tính sảnh / trình khởi chạy).
+    in_game: bool,
     /// Cho phép người dùng bấm `Ctrl+Shift` ép bật tạm trong phiên của đúng cửa sổ đang loại trừ; xoá khi đổi cửa sổ.
     manual_override: Option<bool>,
 }
@@ -371,8 +373,8 @@ impl RuntimeMode {
         if !same_target {
             self.manual_override = None;
         }
-        self.exclusion = config.match_exclusion_with_games(&next, game_desktop_ids);
         self.focus = Some(next);
+        self.refresh_exclusion(config, game_desktop_ids);
     }
 
     pub fn recompute(&mut self, config: &Config) {
@@ -380,13 +382,23 @@ impl RuntimeMode {
     }
 
     pub fn recompute_with_games(&mut self, config: &Config, game_desktop_ids: &HashSet<String>) {
-        self.exclusion = self
-            .focus
-            .as_ref()
-            .and_then(|f| config.match_exclusion_with_games(f, game_desktop_ids));
+        self.refresh_exclusion(config, game_desktop_ids);
         if self.exclusion.is_none() {
             self.manual_override = None;
         }
+    }
+
+    /// Windows: game không tự về EN — trong trận daemon không giữ lại phím nào nên vẫn để VI cho khung chat. Riêng cửa sổ
+    /// đăng nhập Riot giữ EN (gõ mật khẩu).
+    fn refresh_exclusion(&mut self, config: &Config, game_desktop_ids: &HashSet<String>) {
+        let Some(focus) = self.focus.as_ref() else {
+            return;
+        };
+        let found = config.match_exclusion_with_games(focus, game_desktop_ids);
+        let is_game = matches!(found, Some(ExclusionMatch::Game { .. }));
+        self.in_game = is_game && !context_guard::is_game_launcher(focus);
+        let keeps_vietnamese = cfg!(windows) && is_game && !context_guard::is_riot_login(focus);
+        self.exclusion = found.filter(|_| !keeps_vietnamese);
     }
 
     /// Xử lý khi người dùng bấm phím tắt chuyển nhanh (`Ctrl+Shift`). Trả `true` nếu `config.enabled` đổi và cần lưu.
@@ -423,10 +435,8 @@ impl RuntimeMode {
         !context_guard::should_suspend_telex_in_widget(config, self.focus.as_ref())
     }
 
-    /// Đang trong trận (không tính sảnh / trình khởi chạy), kể cả khi người dùng đã ép bật VI.
     pub fn is_in_game(&self) -> bool {
-        matches!(self.exclusion, Some(ExclusionMatch::Game { .. }))
-            && self.focus.as_ref().is_some_and(|f| !context_guard::is_game_launcher(f))
+        self.in_game
     }
 
     pub fn use_shift_backspace(&self) -> bool {
@@ -453,15 +463,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forcing_vietnamese_in_a_match_still_reports_in_game() {
-        let mut cfg = Config::default();
+    fn match_lobby_and_login_pick_the_right_mode() {
+        let cfg = Config::default();
         let mut rt = RuntimeMode::default();
         let window = |id: &str| FocusContext { app_id: id.into(), ..FocusContext::default() };
         rt.on_focus_changed(&cfg, window("TFTClient-Win64-Shipping"));
-        assert!(rt.is_in_game() && !rt.effective_vietnamese(&cfg));
-        rt.toggle_manual(&mut cfg);
-        assert!(rt.is_in_game() && rt.effective_vietnamese(&cfg));
+        assert!(rt.is_in_game());
+        assert_eq!(rt.effective_vietnamese(&cfg), cfg!(windows));
         rt.on_focus_changed(&cfg, window("LeagueClientUx"));
+        assert!(!rt.is_in_game());
+        assert_eq!(rt.effective_vietnamese(&cfg), cfg!(windows));
+        rt.on_focus_changed(&cfg, window("Riot Client"));
         assert!(!rt.is_in_game() && !rt.effective_vietnamese(&cfg));
         rt.on_focus_changed(&cfg, window("chrome"));
         assert!(!rt.is_in_game() && rt.effective_vietnamese(&cfg));

@@ -20,10 +20,10 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 - `input.rs`: luồng hook `WH_KEYBOARD_LL` ⇒ `key_engine.rs` (thuần logic, có test) ⇒ `output.rs` (`SendInput` ký tự Unicode). Hook chuột chỉ gắn khi đang có từ gõ dở. Phím do phần mềm khác phát thì để nguyên.
 - `tray.rs`: `Shell_NotifyIcon` trên luồng riêng (menu khay có vòng lặp riêng, không được chặn hook). `focus.rs`: cửa sổ đang focus.
 - Mã ứng dụng là tên exe **bỏ đuôi `.exe`**: lõi coi mã có đuôi `.exe` là game chạy qua Wine và tự chuyển EN.
-- Game (chỉ Windows): vào game thì tự EN — nhận theo tên exe (`context_guard.rs`), thư mục cài, lớp cửa sổ (`focus.rs`; dùng khi chống gian lận không cho đọc tiến trình). Ép VI trong trận thì `game_chat.rs` chỉ cho bỏ dấu khi khung chat mở (Enter mở, Enter / Esc đóng), phím kỹ năng không bao giờ bị nuốt. Thêm game: `KNOWN_GAME_IDS` / `KNOWN_GAME_PREFIXES`.
+- Game (chỉ Windows): trong trận **vẫn để VI** để chat, và không nuốt phím nào. Nhận game theo tên exe (`context_guard.rs`), thư mục cài, lớp cửa sổ (`focus.rs`; dùng khi chống gian lận không cho đọc tiến trình). `game_chat.rs` chỉ cho bỏ dấu khi khung chat mở (Enter mở, Enter / Esc đóng); lúc đó phím gốc vẫn tới game, chuỗi thay thế phát sau (`input.rs` `schedule_late`). Cửa sổ đăng nhập Riot thì tự EN. Thêm game: `KNOWN_GAME_IDS` / `KNOWN_GAME_PREFIXES`.
 - IPC: named pipe `\\.\pipe\swiftkey[.dev]-<người dùng>`. Cấu hình ở `%APPDATA%\swiftkey[.dev]`, mở cùng Windows qua khoá `Run`.
 - ⚠️ Exe nằm trong thư mục gắn nhãn toàn vẹn **Low** (`icacls <exe>` có `Low Mandatory Level`) thì chạy ở mức Low: Windows chặn hook và `SendInput` vào ứng dụng thường, daemon in cảnh báo lúc mở. Cửa sổ chạy quyền admin cũng không gõ được nếu daemon không có quyền đó.
-- Gõ thử thật: `cargo build -p swiftkey-daemon --example type_probe`, chạy `swiftkey --autostart` với `SWIFTKEY_ACCEPT_INJECTED=1` (chỉ bản debug đọc) rồi `type_probe [x y]`.
+- Gõ thử thật: `cargo build -p swiftkey-daemon --example type_probe`, chạy `swiftkey --autostart` với `SWIFTKEY_ACCEPT_INJECTED=1` (chỉ bản debug đọc) rồi `type_probe [x y]`; `type_probe [x y] game` thử kiểu trong trận (chép exe thành `TFTClient-Win64-Shipping.exe` để daemon nhận là game).
 - Sửa mã có `cfg` từ Windows: kiểm Linux bằng `cargo clippy --target x86_64-unknown-linux-gnu -p swiftkey-core -p swiftkey-daemon --all-targets -- -D warnings` (không gồm UI).
 
 ## Luật riêng
