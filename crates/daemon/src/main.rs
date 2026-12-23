@@ -1,6 +1,8 @@
-//! Điểm vào của `swiftkey` (daemon nền siêu nhẹ: IPC Unix socket, khay SNI, GNOME Focus Bridge).
+//! Điểm vào của `swiftkey` (daemon nền siêu nhẹ). Linux: IPC Unix socket, khay SNI, GNOME Focus Bridge ở đây; Windows: `windows/`.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+mod engine_config;
+#[cfg(any(target_os = "linux", windows))]
 mod evdev_keymap;
 #[cfg(target_os = "linux")]
 mod focus_bus;
@@ -9,18 +11,27 @@ mod hotkey_listener;
 #[cfg(target_os = "linux")]
 mod sni;
 mod state;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 mod tray_icon;
 #[cfg(target_os = "linux")]
 mod uinput_dev;
+#[cfg(windows)]
+mod windows;
 
 use std::env;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 use state::{DaemonCore, SideEffect, spawn_ui_process};
 use swiftkey_core::ipc::{self, Request, Response};
-use swiftkey_core::paths::{self, SystemHealth};
+use swiftkey_core::paths;
+#[cfg(unix)]
+use swiftkey_core::paths::SystemHealth;
+#[cfg(windows)]
+use windows::run_daemon;
 
 fn main() {
     let mut autostart = false;
@@ -204,7 +215,7 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
             Some(action) = recv_tray(&mut tray_rx) => {
                 #[cfg(target_os = "linux")]
                 match action {
-                    sni::TrayAction::ToggleMode => {
+                    tray_icon::TrayAction::ToggleMode => {
                         if core.runtime.toggle_manual(&mut core.config) {
                             let _ = core.save_config();
                         }
@@ -216,7 +227,7 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                             core.auto_excluded_label().as_deref(),
                         );
                     }
-                    sni::TrayAction::ToggleSnippets => {
+                    tray_icon::TrayAction::ToggleSnippets => {
                         core.config.snippets_enabled = !core.config.snippets_enabled;
                         let _ = core.save_config();
                         hotkey_handle.sync_from_core(&core, false);
@@ -227,8 +238,8 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                             core.auto_excluded_label().as_deref(),
                         );
                     }
-                    sni::TrayAction::OpenSettings => spawn_ui_process(),
-                    sni::TrayAction::Quit => break,
+                    tray_icon::TrayAction::OpenSettings => spawn_ui_process(),
+                    tray_icon::TrayAction::Quit => break,
                 }
             }
             Some(()) = recv_hotkey(&mut hk_rx) => {
@@ -275,8 +286,8 @@ async fn recv_focus(
 
 #[cfg(target_os = "linux")]
 async fn recv_tray(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<sni::TrayAction>,
-) -> Option<sni::TrayAction> {
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<tray_icon::TrayAction>,
+) -> Option<tray_icon::TrayAction> {
     rx.recv().await
 }
 
@@ -300,9 +311,7 @@ async fn recv_hotkey(_rx: &mut ()) -> Option<()> {
     std::future::pending().await
 }
 
-#[cfg(not(unix))]
-async fn run_daemon(_sock: std::path::PathBuf, _open_ui_on_start: bool, _initial_tab: usize) {}
-
+#[cfg(unix)]
 fn prepare_socket_dir(sock: &Path) {
     if let Some(parent) = sock.parent() {
         let _ = fs::create_dir_all(parent);

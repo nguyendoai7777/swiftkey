@@ -8,7 +8,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, Structure, Value};
 
-use crate::tray_icon::{TrayBadge, render_argb};
+use crate::tray_icon::{TrayAction, TrayBadge, render_argb};
 
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
@@ -16,14 +16,6 @@ const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
 const SIZES: [u32; 4] = [16, 22, 24, 32];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayAction {
-    ToggleMode,
-    ToggleSnippets,
-    OpenSettings,
-    Quit,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum MenuRow {

@@ -1,6 +1,9 @@
+//! Dùng chung Linux + Windows (scancode set 1 của Windows trùng mã `evdev` 1..=88, `windows/keymap.rs`).
 //! Giải mã mã phím `evdev` sang ASCII US QWERTY, đối chiếu `capabilities/key` bàn phím / chuột và bắt tổ hợp [`Hotkey`].
 
+#[cfg(target_os = "linux")]
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -11,6 +14,7 @@ const STALE_BUFFER_TIMEOUT: Duration = Duration::from_millis(3500);
 
 pub const VAL_RELEASE: i32 = 0;
 pub const VAL_PRESS: i32 = 1;
+#[cfg(target_os = "linux")]
 pub const VAL_REPEAT: i32 = 2;
 
 pub const KEY_LEFTCTRL: u16 = 29;
@@ -38,6 +42,7 @@ pub const fn is_modifier_key(code: u16) -> bool {
 }
 
 /// Kiểm tra từ hex cuối của `capabilities/key` có đủ `KEY_LEFTCTRL` (29), `KEY_A` (30), `KEY_LEFTSHIFT` (42), `KEY_Z` (44).
+#[cfg(any(target_os = "linux", test))]
 pub fn has_keyboard_capability(cap_text: &str) -> bool {
     let words: Vec<&str> = cap_text.split_whitespace().collect();
     let Some(&low_str) = words.last() else { return false };
@@ -53,6 +58,7 @@ pub fn has_keyboard_capability(cap_text: &str) -> bool {
 }
 
 /// Kiểm tra thiết bị con trỏ có nút chuột trái `BTN_LEFT` (`0x110 = 272`, bit 16 ở khối 256..319).
+#[cfg(any(target_os = "linux", test))]
 pub fn has_pointer_button_capability(cap_text: &str) -> bool {
     let words: Vec<&str> = cap_text.split_whitespace().collect();
     let offset_from_right = if cfg!(target_pointer_width = "32") { 9 } else { 5 };
@@ -95,6 +101,7 @@ impl HotkeyMatcher {
         self.chord_armed = false;
     }
 
+    #[cfg(target_os = "linux")]
     pub fn reset_all(&mut self) {
         *self = Self::default();
     }
@@ -290,6 +297,7 @@ pub fn evdev_code_to_key(code: u16) -> Option<Key> {
 }
 
 /// Quét `/sys/class/input/event*` tìm bàn phím vật lý và chuột (bỏ qua thiết bị ảo của chính Swiftkey).
+#[cfg(target_os = "linux")]
 pub fn discover_input_candidates(skip: impl Fn(u32) -> bool) -> Vec<(u32, PathBuf, bool)> {
     let Ok(entries) = fs::read_dir("/sys/class/input") else {
         return Vec::new();
@@ -322,6 +330,7 @@ pub fn discover_input_candidates(skip: impl Fn(u32) -> bool) -> Vec<(u32, PathBu
     candidates
 }
 
+#[cfg(target_os = "linux")]
 fn is_swiftkey_virtual_device(sys_event_dir: &Path) -> bool {
     fs::read_to_string(sys_event_dir.join("device/name"))
         .map(|s| s.to_ascii_lowercase().contains("swiftkey"))
@@ -399,6 +408,7 @@ impl KeyActivityGuard {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn decode_input_event(chunk: &[u8]) -> (u16, u16, i32) {
     #[cfg(target_pointer_width = "64")]
     let base = 16;
@@ -418,7 +428,7 @@ pub fn decode_input_event(chunk: &[u8]) -> (u16, u16, i32) {
 
 /// Ghi vết chẩn đoán tổ hợp phím / phím chức năng ở bản debug dev (`$SWIFTKEY_DATA_DIR/hotkey-trace.log`),
 /// tuyệt đối không ghi nội dung chữ gõ của người dùng.
-#[cfg(debug_assertions)]
+#[cfg(all(target_os = "linux", debug_assertions))]
 pub fn trace_chord_press(
     code: u16,
     mods: Modifiers,

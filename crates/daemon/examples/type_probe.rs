@@ -1,0 +1,157 @@
+//! Gõ thử thật trên Windows: mở một ô nhập, phát phím Telex bằng `SendInput`, đọc lại chữ trong ô.
+//!
+//! Chạy daemon bản debug với `SWIFTKEY_ACCEPT_INJECTED=1` trước, rồi `type_probe [x y]` (toạ độ cửa sổ). Chỉ phát phím khi
+//! cửa sổ thử đang focus, mất focus là dừng. Hai exe phải cùng mức toàn vẹn (cùng nằm trong một thư mục build).
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("type_probe is Windows only");
+}
+
+#[cfg(windows)]
+fn main() {
+    std::process::exit(probe::run());
+}
+
+#[cfg(windows)]
+mod probe {
+    use std::mem::size_of;
+    use std::ptr::{null, null_mut};
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+        MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VkKeyScanW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, GetForegroundWindow,
+        GetWindowTextW, MSG, PM_REMOVE, PeekMessageW, SW_MINIMIZE, SW_RESTORE,
+        SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+
+    const KEY_GAP: Duration = Duration::from_millis(30);
+    const CASES: [(&str, &str); 4] = [
+        ("tieengs vieetj", "tiếng việt"),
+        ("dduwowngf", "đường"),
+        ("Hoaf Binhf", "Hoà Bình"),
+        ("ass", "as"),
+    ];
+
+    pub fn run() -> i32 {
+        let at: Vec<i32> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
+        let (x, y) = (at.first().copied().unwrap_or(100), at.get(1).copied().unwrap_or(100));
+        let hwnd = open_edit(x, y);
+        pump(Duration::from_millis(500));
+
+        let mut failed = 0;
+        for (keys, want) in CASES {
+            failed += check(hwnd, keys, want, || type_text(hwnd, keys));
+        }
+        // Ctrl+Shift sang EN rồi về lại VI.
+        failed += check(hwnd, "Ctrl+Shift as", "as", || chord(hwnd) && type_text(hwnd, "as"));
+        failed += check(hwnd, "Ctrl+Shift as", "á", || chord(hwnd) && type_text(hwnd, "as"));
+        // SAFETY: cửa sổ của luồng này.
+        unsafe { DestroyWindow(hwnd) };
+        failed
+    }
+
+    fn check(hwnd: HWND, label: &str, want: &str, typed: impl FnOnce() -> bool) -> i32 {
+        // Xoá ô bằng lệnh thì daemon không biết ⇒ bấm Esc cho nó quên từ cũ.
+        send(hwnd, VK_ESCAPE, false);
+        send(hwnd, VK_ESCAPE, true);
+        // SAFETY: chuỗi rỗng kết thúc NUL.
+        unsafe { SetWindowTextW(hwnd, [0u16].as_ptr()) };
+        let sent = typed();
+        pump(Duration::from_millis(250));
+        let got = read_text(hwnd);
+        let ok = sent && got == want;
+        let note = if sent { "" } else { " (window lost focus)" };
+        println!("{} {label} => {got:?}, want {want:?}{note}", if ok { "ok  " } else { "FAIL" });
+        i32::from(!ok)
+    }
+
+    fn open_edit(x: i32, y: i32) -> HWND {
+        let class: Vec<u16> = "EDIT\0".encode_utf16().collect();
+        let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | ES_AUTOHSCROLL as u32;
+        // SAFETY: lớp `EDIT` có sẵn; mọi lệnh chạy trên luồng tạo cửa sổ.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0, class.as_ptr(), null(), style, x, y, 480, 120, null_mut(), null_mut(), null_mut(), null(),
+            );
+            // Mở từ script nền thì Windows không cho lấy focus trực tiếp; khôi phục từ thu nhỏ thì được.
+            ShowWindow(hwnd, SW_MINIMIZE);
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+            hwnd
+        }
+    }
+
+    fn pump(time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            // SAFETY: `msg` sống suốt vòng lặp.
+            unsafe {
+                let mut msg: MSG = std::mem::zeroed();
+                while PeekMessageW(&raw mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&raw const msg);
+                    DispatchMessageW(&raw const msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn read_text(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        // SAFETY: `buf` đúng độ dài truyền vào.
+        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+
+    fn type_text(hwnd: HWND, text: &str) -> bool {
+        text.encode_utf16().all(|unit| {
+            // SAFETY: chỉ tra bảng phím.
+            let key = unsafe { VkKeyScanW(unit) } as u16;
+            let shifted = key & 0x100 != 0;
+            (!shifted || send(hwnd, VK_SHIFT, false))
+                && send(hwnd, key & 0xff, false)
+                && send(hwnd, key & 0xff, true)
+                && (!shifted || send(hwnd, VK_SHIFT, true))
+        })
+    }
+
+    fn chord(hwnd: HWND) -> bool {
+        send(hwnd, VK_CONTROL, false)
+            && send(hwnd, VK_SHIFT, false)
+            && send(hwnd, VK_SHIFT, true)
+            && send(hwnd, VK_CONTROL, true)
+    }
+
+    /// Nhấn chỉ khi cửa sổ thử còn focus; nhả thì luôn gửi để không kẹt phím.
+    fn send(hwnd: HWND, vk: u16, up: bool) -> bool {
+        // SAFETY: `input` khởi tạo đủ, cỡ phần tử đúng `INPUT`.
+        unsafe {
+            let focused = GetForegroundWindow() == hwnd;
+            if !focused && !up {
+                return false;
+            }
+            let input = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: 0,
+                        wScan: MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16,
+                        dwFlags: KEYEVENTF_SCANCODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let sent = SendInput(1, &raw const input, size_of::<INPUT>() as i32) == 1;
+            pump(KEY_GAP);
+            sent
+        }
+    }
+}

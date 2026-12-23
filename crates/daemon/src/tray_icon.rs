@@ -7,6 +7,15 @@ pub enum TrayBadge {
     En,
 }
 
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    ToggleMode,
+    ToggleSnippets,
+    OpenSettings,
+    Quit,
+}
+
 type Pt = (f32, f32);
 
 struct OutlineShape {

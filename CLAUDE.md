@@ -1,4 +1,4 @@
-# swiftkey — bộ gõ tiếng Việt Telex Zero-IBus cho Linux Wayland
+# swiftkey — bộ gõ tiếng Việt Telex Zero-IBus cho Linux Wayland, có bản Windows
 
 Repo git riêng trong workspace `xdesktop` (luật chung `../GEMINI.md` / `../CLAUDE.md`, quyết định riêng `../.agents/rules/decisions-swiftkey.md` — S-*).
 Triết lý (S-1): **Zero-IBus + chỉ hỗ trợ Telex + tự viết từ con số 0** để xoá hoàn toàn `preedit` (gạch chân chữ đang gõ làm kẹt `Enter` ở URL bar trình duyệt và bắt bấm thêm phím mồi ở App Center / GNOME Search).
@@ -12,6 +12,18 @@ Triết lý (S-1): **Zero-IBus + chỉ hỗ trợ Telex + tự viết từ con s
 | `crates/ui` — bin `swiftkey-ui` | bin | Cửa sổ cấu hình (GPUI + `materiant` + `devtool`): trang Chung, trang Phím tắt (hộp thoại ghi phím tắt kiểu `fastcast`, hỗ trợ nhấn-nhả `Ctrl+Shift`), trang Ứng dụng loại trừ (công tắc nhanh `GNOME Overview` + `App Center`, hộp chọn App Đang mở / Vừa dùng / Đã cài đặt). Đóng cửa sổ ⇒ `exit(0)` (0 MB RAM nền) | `evdev`, `uinput`, D-Bus trực tiếp |
 
 Kèm `packaging/gnome-extension/swiftkey-focus/`: GNOME Shell Extension tàng hình (~50 dòng JS, không giao diện) nghe `notify::focus-window`, `Main.overview` và `Main.inputMethod`, đẩy tín hiệu D-Bus sang `swiftkey` trong < 1 ms.
+
+## Windows (`crates/daemon/src/windows/`)
+
+Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs`, `evdev_keymap.rs` với Linux:
+
+- `input.rs`: luồng hook `WH_KEYBOARD_LL` ⇒ `key_engine.rs` (thuần logic, có test) ⇒ `output.rs` (`SendInput` ký tự Unicode). Hook chuột chỉ gắn khi đang có từ gõ dở. Phím do phần mềm khác phát thì để nguyên.
+- `tray.rs`: `Shell_NotifyIcon` trên luồng riêng (menu khay có vòng lặp riêng, không được chặn hook). `focus.rs`: cửa sổ đang focus.
+- Mã ứng dụng là tên exe **bỏ đuôi `.exe`**: lõi coi mã có đuôi `.exe` là game chạy qua Wine và tự chuyển EN.
+- IPC: named pipe `\\.\pipe\swiftkey[.dev]-<người dùng>`. Cấu hình ở `%APPDATA%\swiftkey[.dev]`, mở cùng Windows qua khoá `Run`.
+- ⚠️ Exe nằm trong thư mục gắn nhãn toàn vẹn **Low** (`icacls <exe>` có `Low Mandatory Level`) thì chạy ở mức Low: Windows chặn hook và `SendInput` vào ứng dụng thường, daemon in cảnh báo lúc mở. Cửa sổ chạy quyền admin cũng không gõ được nếu daemon không có quyền đó.
+- Gõ thử thật: `cargo build -p swiftkey-daemon --example type_probe`, chạy `swiftkey --autostart` với `SWIFTKEY_ACCEPT_INJECTED=1` (chỉ bản debug đọc) rồi `type_probe [x y]`.
+- Sửa mã có `cfg` từ Windows: kiểm Linux bằng `cargo clippy --target x86_64-unknown-linux-gnu -p swiftkey-core -p swiftkey-daemon --all-targets -- -D warnings` (không gồm UI).
 
 ## Luật riêng
 

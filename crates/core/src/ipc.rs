@@ -1,4 +1,4 @@
-//! Giao thức IPC một dòng JSON qua Unix socket giữa `swiftkey` (daemon) và `swiftkey-ui`.
+//! Giao thức IPC một dòng JSON qua Unix socket (Windows: named pipe) giữa `swiftkey` (daemon) và `swiftkey-ui`.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -95,9 +95,40 @@ pub fn send_request(socket_path: &Path, request: &Request) -> io::Result<Respons
     decode_line(&mut stream)
 }
 
-#[cfg(not(unix))]
-pub fn send_request(_socket_path: &Path, _request: &Request) -> io::Result<Response> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "unix socket is only supported on unix"))
+/// Gửi một yêu cầu qua named pipe của daemon. Đọc / ghi pipe đồng bộ không có hạn chờ nên chạy trên luồng phụ để daemon
+/// treo thì bên gọi vẫn thoát sau [`IO_TIMEOUT`].
+#[cfg(windows)]
+pub fn send_request(pipe_path: &Path, request: &Request) -> io::Result<Response> {
+    let path = pipe_path.to_owned();
+    let payload = encode_line(request)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(exchange_over_pipe(&path, &payload));
+    });
+    rx.recv_timeout(IO_TIMEOUT)
+        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "daemon did not reply")))
+}
+
+#[cfg(windows)]
+fn exchange_over_pipe(path: &Path, payload: &[u8]) -> io::Result<Response> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    const BUSY_RETRY: Duration = Duration::from_millis(10);
+
+    let deadline = std::time::Instant::now() + IO_TIMEOUT;
+    let mut pipe = loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => break file,
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(BUSY_RETRY);
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    pipe.write_all(payload)?;
+    decode_line(&mut pipe)
 }
 
 #[cfg(all(test, unix))]

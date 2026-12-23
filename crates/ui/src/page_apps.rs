@@ -109,7 +109,8 @@ pub fn render_apps_page(
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(builtin_card)
+        // GNOME Overview / Ubuntu App Center chỉ có trên Linux.
+        .when(!cfg!(windows), |d| d.child(builtin_card))
         .child(list_card)
 }
 

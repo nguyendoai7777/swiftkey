@@ -9,11 +9,10 @@ use std::sync::mpsc::{self as std_mpsc, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use swiftkey_core::config::{SnippetEntry, TelexConfig};
-use swiftkey_core::hotkey::Hotkey;
 use swiftkey_core::telex::{TelexEngine, TelexOutput};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::engine_config::{EngineRuntimeConfig, snapshot_config};
 use crate::evdev_keymap::{
     HotkeyMatcher, KEY_CAPSLOCK, KeyActivityGuard, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
     decode_input_event, discover_input_candidates, evdev_to_ascii, is_modifier_key,
@@ -30,20 +29,6 @@ use crate::uinput_dev::{
 const INPUT_EVENT_SIZE: usize = 24;
 #[cfg(target_pointer_width = "32")]
 const INPUT_EVENT_SIZE: usize = 16;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineRuntimeConfig {
-    pub effective_vi: bool,
-    pub shift_backspace: bool,
-    pub focus_window_key: String,
-    pub telex: TelexConfig,
-    pub target_hotkey: Option<Hotkey>,
-    pub snippets_enabled: bool,
-    pub snippet_hotkey: Option<Hotkey>,
-    pub snippets: Vec<SnippetEntry>,
-    pub suspended: bool,
-    pub epoch: u64,
-}
 
 enum InputCommand {
     Update(EngineRuntimeConfig),
@@ -105,26 +90,6 @@ impl HotkeyHandle {
 impl Drop for HotkeyHandle {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
-    let focus_window_key = core
-        .runtime
-        .focus()
-        .map(|f| swiftkey_core::config::normalize_app_id(f.primary_id()))
-        .unwrap_or_default();
-    EngineRuntimeConfig {
-        effective_vi: core.engine_vietnamese(),
-        shift_backspace: core.use_shift_backspace(),
-        focus_window_key,
-        telex: core.config.telex.clone(),
-        target_hotkey: core.config.toggle_hotkey.current,
-        snippets_enabled: core.config.snippets_enabled,
-        snippet_hotkey: core.config.snippet_hotkey.current,
-        snippets: core.config.snippets.clone(),
-        suspended: core.hotkeys_suspended,
-        epoch,
     }
 }
 

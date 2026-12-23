@@ -2,6 +2,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::env;
+#[cfg(not(windows))]
 use std::fs;
 use std::io;
 use std::process::{Command, Stdio};
@@ -74,12 +75,12 @@ impl DaemonCore {
         self.runtime.effective_vietnamese(&self.config)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn engine_vietnamese(&self) -> bool {
         self.runtime.engine_vietnamese(&self.config)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn use_shift_backspace(&self) -> bool {
         self.runtime.use_shift_backspace()
     }
@@ -216,6 +217,15 @@ pub fn spawn_ui_process() {
         .spawn();
 }
 
+/// Windows: giá trị `Run` của người dùng hiện tại, tên theo bản (dev / cài) như tệp autostart của Linux.
+#[cfg(windows)]
+fn sync_autostart(enabled: bool) {
+    let Ok(exe) = env::current_exe() else { return };
+    let command = enabled.then(|| format!("\"{}\" --autostart", exe.display()));
+    crate::windows::set_run_entry(paths::app_dir_name(), command.as_deref());
+}
+
+#[cfg(not(windows))]
 fn sync_autostart(enabled: bool) {
     let Some(file) = paths::autostart_desktop_file() else { return };
     if !enabled {

@@ -1,6 +1,6 @@
 [app]
 name = "Swiftkey"
-subtitle = "Bộ gõ tiếng Việt Telex không gạch chân cho Wayland"
+subtitle = "Bộ gõ tiếng Việt Telex không gạch chân"
 mode_vi = "Tiếng Việt (Telex)"
 mode_en = "Tiếng Anh (Tắt dấu)"
 mode_auto_en = "Tự chuyển EN ({app})"

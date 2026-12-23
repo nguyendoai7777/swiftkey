@@ -277,7 +277,8 @@ pub fn render_general_page(
         .gap(px(16.))
         .child(main_card)
         .child(ui_card)
-        .child(health_card)
+        // Quyền `/dev/uinput` + cầu nối GNOME chỉ có nghĩa trên Linux.
+        .when(!cfg!(windows), |d| d.child(health_card))
 }
 
 pub fn setting_switch_row(

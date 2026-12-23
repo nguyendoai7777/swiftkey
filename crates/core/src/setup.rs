@@ -123,6 +123,9 @@ pub fn grant_input_permissions() -> GrantResult {
 
 /// Chép GNOME Focus Bridge vào `~/.local/share/gnome-shell/extensions/` và bật thẳng trong `gsettings` (`enabled-extensions`).
 pub fn ensure_gnome_bridge_installed() -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
     let src = paths::gnome_extension_source().ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "Không tìm thấy thư mục nguồn GNOME Focus Bridge")
     })?;

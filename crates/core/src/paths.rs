@@ -1,12 +1,16 @@
 //! Đường dẫn cấu hình, dữ liệu, socket IPC, GNOME Focus Bridge và kiểm tra trạng thái hệ thống.
 
 use std::env;
+#[cfg(not(windows))]
 use std::fs::OpenOptions;
-use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 pub const EXTENSION_UUID: &str = "swiftkey-focus";
+#[cfg(not(windows))]
 const MAX_UNIX_SUN_PATH: usize = 100;
 
 /// Tên thư mục ứng dụng theo chế độ build (`swiftkey.dev` cho bản debug để tách biệt bản cài).
@@ -19,11 +23,7 @@ pub fn config_file() -> PathBuf {
     if let Some(custom) = env::var_os("SWIFTKEY_CONFIG_FILE").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom);
     }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join(app_dir_name()).join("config.json")
+    config_base().unwrap_or_else(|| PathBuf::from(".")).join(app_dir_name()).join("config.json")
 }
 
 /// Thư mục dữ liệu nội bộ (log, lock, socket dự phòng).
@@ -31,11 +31,32 @@ pub fn data_dir() -> PathBuf {
     if let Some(custom) = env::var_os("SWIFTKEY_DATA_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom);
     }
-    let base = env::var_os("XDG_DATA_HOME")
+    data_base().unwrap_or_else(|| PathBuf::from(".")).join(app_dir_name())
+}
+
+#[cfg(not(windows))]
+fn config_base() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+#[cfg(not(windows))]
+fn data_base() -> Option<PathBuf> {
+    env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join(app_dir_name())
+}
+
+/// Windows: không đọc `HOME` / `XDG_*` (Git Bash đặt `HOME`, mở từ Explorer thì không ⇒ hai cấu hình khác nhau).
+#[cfg(windows)]
+fn config_base() -> Option<PathBuf> {
+    env::var_os("APPDATA").map(PathBuf::from)
+}
+
+#[cfg(windows)]
+fn data_base() -> Option<PathBuf> {
+    env::var_os("LOCALAPPDATA").map(PathBuf::from)
 }
 
 /// Đường dẫn Unix socket của daemon, tự rút ngắn về `/tmp` nếu đường dẫn vượt giới hạn `sun_path` (108 byte).
@@ -43,6 +64,18 @@ pub fn daemon_socket() -> PathBuf {
     if let Some(custom) = env::var_os("SWIFTKEY_SOCKET").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom);
     }
+    default_socket()
+}
+
+/// Named pipe riêng từng người dùng (tên pipe là toàn máy).
+#[cfg(windows)]
+fn default_socket() -> PathBuf {
+    let user = env::var("USERNAME").unwrap_or_else(|_| "user".to_owned());
+    PathBuf::from(format!(r"\\.\pipe\{}-{user}", app_dir_name()))
+}
+
+#[cfg(not(windows))]
+fn default_socket() -> PathBuf {
     let candidate = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(data_dir)
@@ -89,14 +122,12 @@ pub fn gnome_extension_source() -> Option<PathBuf> {
 }
 
 /// Đường dẫn tệp autostart `~/.config/autostart/swiftkey.desktop`.
+#[cfg(not(windows))]
 pub fn autostart_desktop_file() -> Option<PathBuf> {
-    let cfg = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(cfg.join("autostart").join(format!("{}.desktop", app_dir_name())))
+    Some(config_base()?.join("autostart").join(format!("{}.desktop", app_dir_name())))
 }
 
-/// Trạng thái sẵn sàng của hệ thống Linux Wayland cho bộ gõ.
+/// Trạng thái sẵn sàng của hệ thống Linux Wayland cho bộ gõ; Windows không cần quyền / cầu nối nên luôn sẵn sàng.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SystemHealth {
@@ -109,7 +140,20 @@ pub struct SystemHealth {
 }
 
 impl SystemHealth {
+    #[cfg(windows)]
+    pub fn probe(_bridge_connected: bool) -> Self {
+        Self {
+            uinput_writable: true,
+            evdev_readable: true,
+            can_prompt_pkexec: false,
+            gnome_bridge_installed: true,
+            gnome_bridge_connected: true,
+            xkb_configured: true,
+        }
+    }
+
     /// Kiểm tra nhanh trên đĩa mà không chặn luồng.
+    #[cfg(not(windows))]
     pub fn probe(bridge_connected: bool) -> Self {
         let uinput_writable = OpenOptions::new()
             .write(true)
@@ -140,6 +184,7 @@ impl SystemHealth {
     }
 }
 
+#[cfg(not(windows))]
 fn probe_any_evdev_readable() -> bool {
     let Ok(dir) = std::fs::read_dir("/dev/input") else {
         return false;

@@ -1,6 +1,6 @@
 [app]
 name = "Swiftkey"
-subtitle = "Zero-preedit Telex Vietnamese input for Wayland"
+subtitle = "Zero-preedit Telex Vietnamese input"
 mode_vi = "Vietnamese (Telex)"
 mode_en = "English (Bypass)"
 mode_auto_en = "Auto EN ({app})"
