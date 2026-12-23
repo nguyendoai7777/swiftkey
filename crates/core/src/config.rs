@@ -101,8 +101,6 @@ pub struct Config {
     pub snippet_hotkey: HotkeyBinding,
     pub snippets: Vec<SnippetEntry>,
     pub smart_context: bool,
-    pub exclude_gnome_overview: bool,
-    pub exclude_app_center: bool,
     pub excluded_apps: Vec<ExcludedApp>,
 }
 
@@ -120,8 +118,6 @@ impl Default for Config {
             snippet_hotkey: HotkeyBinding::default_snippet(),
             snippets: Vec::new(),
             smart_context: true,
-            exclude_gnome_overview: true,
-            exclude_app_center: true,
             excluded_apps: Vec::new(),
         }
     }
@@ -172,8 +168,6 @@ impl FocusContext {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum ExclusionMatch {
-    GnomeOverview,
-    AppCenter,
     Game { name: String },
     App { id: String, name: String },
 }
@@ -181,8 +175,6 @@ pub enum ExclusionMatch {
 impl ExclusionMatch {
     pub fn label(&self) -> &str {
         match self {
-            Self::GnomeOverview => "GNOME Overview",
-            Self::AppCenter => "App Center",
             Self::Game { name } => name,
             Self::App { name, id } => {
                 if name.is_empty() { id } else { name }
@@ -190,15 +182,6 @@ impl ExclusionMatch {
         }
     }
 }
-
-const APP_CENTER_IDS: [&str; 6] = [
-    "snap-store",
-    "io.snapcraft.store",
-    "ubuntu-app-center",
-    "org.gnome.software",
-    "gnome-software",
-    "appcenter",
-];
 
 /// Chuẩn hoá mã ứng dụng / `wm_class` (bỏ đuôi `.desktop`, chữ thường) để so khớp ổn định.
 pub fn normalize_app_id(raw: &str) -> String {
@@ -222,19 +205,11 @@ impl Config {
         focus: &FocusContext,
         game_desktop_ids: &HashSet<String>,
     ) -> Option<ExclusionMatch> {
-        if focus.is_overview && self.exclude_gnome_overview {
-            return Some(ExclusionMatch::GnomeOverview);
+        if focus.is_overview {
+            return None;
         }
         let app_key = normalize_app_id(&focus.app_id);
         let wm_key = normalize_app_id(&focus.wm_class);
-        if self.exclude_gnome_overview && (app_key == "gnome-shell" || wm_key == "gnome-shell") {
-            return Some(ExclusionMatch::GnomeOverview);
-        }
-        if self.exclude_app_center
-            && APP_CENTER_IDS.iter().any(|&id| id == app_key || id == wm_key)
-        {
-            return Some(ExclusionMatch::AppCenter);
-        }
         for rule in self.excluded_apps.iter().filter(|r| r.enabled) {
             let rule_id = normalize_app_id(&rule.id);
             let rule_wm = normalize_app_id(&rule.wm_class);
@@ -517,7 +492,7 @@ mod tests {
         assert!(rt.effective_vietnamese(&cfg));
         assert!(rt.active_exclusion().is_none());
 
-        // Mở GNOME Overview -> tự về EN
+        // Mở GNOME Overview -> vẫn giữ nguyên VI (không gạch chân nên gõ thẳng xuống OS)
         rt.on_focus_changed(
             &cfg,
             FocusContext {
@@ -525,8 +500,8 @@ mod tests {
                 ..FocusContext::default()
             },
         );
-        assert!(!rt.effective_vietnamese(&cfg));
-        assert_eq!(rt.active_exclusion(), Some(&ExclusionMatch::GnomeOverview));
+        assert!(rt.effective_vietnamese(&cfg));
+        assert_eq!(rt.active_exclusion(), None);
     }
 
     #[test]

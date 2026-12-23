@@ -1,4 +1,4 @@
-//! Trang Ứng dụng loại trừ (Tự chuyển EN): 2 công tắc thành phần hệ thống Ubuntu + danh sách ứng dụng đã chọn + nút mở `AppPicker`.
+//! Trang Ứng dụng loại trừ (Tự chuyển EN): danh sách ứng dụng đã chọn + nút mở `AppPicker`.
 
 use std::path::PathBuf;
 
@@ -11,7 +11,6 @@ use materiant::switch::Switch;
 use materiant::theme::ActiveTheme;
 use swiftkey_core::config::{ExcludedApp, normalize_app_id};
 
-use crate::page_general::setting_switch_row;
 use crate::shell::MainWindow;
 
 const ROW_ICON_SIZE: f32 = 24.0;
@@ -24,32 +23,6 @@ pub fn render_apps_page(
     let i18n = &view.i18n;
     let cfg = &view.status.config;
     let colors = cx.theme().colors();
-
-    let builtin_card = Card::new("card-builtin-apps")
-        .title(i18n.t("apps.builtin_card_title").to_owned())
-        .description(i18n.t("apps.builtin_card_desc").to_owned())
-        .child(setting_switch_row(
-            "sw-exclude-overview",
-            i18n.t("apps.exclude_gnome_overview"),
-            Some(i18n.t("apps.exclude_gnome_overview_desc")),
-            cfg.exclude_gnome_overview,
-            cx.listener(|this, on: &bool, _, cx| {
-                let on = *on;
-                this.mutate_config(move |c| c.exclude_gnome_overview = on, cx);
-            }),
-            cx,
-        ))
-        .child(setting_switch_row(
-            "sw-exclude-appcenter",
-            i18n.t("apps.exclude_app_center"),
-            Some(i18n.t("apps.exclude_app_center_desc")),
-            cfg.exclude_app_center,
-            cx.listener(|this, on: &bool, _, cx| {
-                let on = *on;
-                this.mutate_config(move |c| c.exclude_app_center = on, cx);
-            }),
-            cx,
-        ));
 
     let filter_text = view.apps_filter.read(cx).value(cx).to_lowercase();
     let filtered_apps: Vec<&ExcludedApp> = cfg
@@ -109,8 +82,6 @@ pub fn render_apps_page(
         .flex()
         .flex_col()
         .gap(px(16.))
-        // GNOME Overview / Ubuntu App Center chỉ có trên Linux.
-        .when(!cfg!(windows), |d| d.child(builtin_card))
         .child(list_card)
 }
 

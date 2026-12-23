@@ -76,7 +76,7 @@ intro = "Swiftkey kiểm tra các quyền cần thiết trên Ubuntu Wayland đ�
 step_input_title = "1. Quyền thiết bị đầu vào"
 step_input_desc = "Cấp quyền /dev/uinput & /dev/input để đọc phím Telex và xuất ký tự trực tiếp không gạch chân (hỏi mật khẩu quản trị 1 lần duy nhất, có hiệu lực ngay không cần khởi động lại)."
 step_bridge_title = "2. Cầu nối theo dõi cửa sổ GNOME"
-step_bridge_desc = "Tự động nhận diện ứng dụng đang mở để chuyển sang EN tức thì khi vào Terminal, App Center hoặc GNOME Overview."
+step_bridge_desc = "Tự động nhận diện cửa sổ đang dùng để chuyển sang EN cho các ứng dụng loại trừ hoặc trò chơi."
 bridge_relogin_hint = "Extension đã được cài và bật sẵn. Do kiến trúc GNOME Wayland, cầu nối sẽ hoạt động từ lần đăng nhập kế tiếp."
 err_cancelled = "Đã huỷ xác nhận mật khẩu. Bạn có thể bấm \"Cấp quyền ngay\" bất cứ lúc nào."
 err_failed = "Không thể cấp quyền tự động. Lệnh dự phòng: {cmd}"
@@ -120,13 +120,6 @@ remove_btn = "Xoá cụm từ"
 empty_list = "Chưa có cụm từ gõ tắt nào"
 
 [apps]
-builtin_card_title = "Thành phần hệ thống Ubuntu"
-builtin_card_desc = "Tự động tắt tiếng Việt khi mở thanh tìm kiếm hệ thống hoặc kho ứng dụng để bấm Enter ăn ngay."
-exclude_gnome_overview = "Tìm kiếm hệ thống (GNOME Overview)"
-exclude_gnome_overview_desc = "Tự chuyển về EN khi bấm phím Super tìm ứng dụng / tệp"
-exclude_app_center = "Kho ứng dụng (Ubuntu App Center / Software)"
-exclude_app_center_desc = "Không sinh gạch chân, lọc kết quả tìm kiếm ngay từng ký tự"
-
 list_card_title = "Danh sách ứng dụng tự chuyển sang EN"
 list_card_desc = "Khi focus chuyển vào ứng dụng trong danh sách, Swiftkey tự chuyển sang EN (Raw Pass-through) và khôi phục lại trạng thái cũ khi bạn rời đi."
 add_app = "Thêm ứng dụng"

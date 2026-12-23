@@ -76,7 +76,7 @@ intro = "Swiftkey checks required Ubuntu Wayland permissions so you can start ty
 step_input_title = "1. Input device permissions"
 step_input_desc = "Grants /dev/uinput & /dev/input access to process Telex keystrokes with zero preedit underline (asks for administrator password once and takes effect immediately without reboot)."
 step_bridge_title = "2. GNOME Window Focus Bridge"
-step_bridge_desc = "Detects active windows to automatically switch to EN on Terminal, App Center, or GNOME Overview."
+step_bridge_desc = "Detects active windows to automatically switch to EN for excluded apps and games."
 bridge_relogin_hint = "Extension is installed and enabled. GNOME Wayland loads newly added extensions on next login."
 err_cancelled = "Authentication was cancelled. Click \"Grant permission\" whenever you are ready."
 err_failed = "Automatic permission grant failed. Fallback command: {cmd}"
@@ -120,13 +120,6 @@ remove_btn = "Remove snippet"
 empty_list = "No text snippets added yet"
 
 [apps]
-builtin_card_title = "Ubuntu system surfaces"
-builtin_card_desc = "Automatically switch to EN on system search and app store so Enter and live search work instantly."
-exclude_gnome_overview = "System Search (GNOME Overview)"
-exclude_gnome_overview_desc = "Switch to EN when pressing Super to search apps or files"
-exclude_app_center = "App Store (Ubuntu App Center / Software)"
-exclude_app_center_desc = "Zero underline so search inputs receive every character immediately"
-
 list_card_title = "Apps that auto-switch to EN"
 list_card_desc = "Focusing any listed app switches Swiftkey to EN (Raw Pass-through) and restores your previous mode on leave."
 add_app = "Add application"
