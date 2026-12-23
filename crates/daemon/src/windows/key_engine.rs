@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use swiftkey_core::telex::{TelexEngine, TelexOutput};
 
 use crate::engine_config::EngineRuntimeConfig;
+use super::game_chat::GameChatGate;
 use crate::evdev_keymap::{
     HeldPhysMods, HotkeyMatcher, KEY_CAPSLOCK, KeyActivityGuard, VAL_PRESS, VAL_RELEASE,
     evdev_to_ascii, is_modifier_key,
@@ -57,6 +58,7 @@ pub struct KeyEngine {
     matcher: HotkeyMatcher,
     snippet_matcher: HotkeyMatcher,
     activity: KeyActivityGuard,
+    chat: GameChatGate,
     telex: TelexEngine,
     last_down: [Option<Instant>; 256],
     swallowed: [bool; 256],
@@ -69,14 +71,16 @@ impl KeyEngine {
             matcher: HotkeyMatcher::default(),
             snippet_matcher: HotkeyMatcher::default(),
             activity: KeyActivityGuard::default(),
+            chat: GameChatGate::default(),
             telex: TelexEngine::new(),
             last_down: [None; 256],
             swallowed: [false; 256],
         }
     }
 
-    pub fn has_pending_word(&self) -> bool {
-        !self.telex.is_empty()
+    /// Còn nhớ chữ trước con trỏ (từ đang gõ hoặc đuôi dòng cho gõ tắt).
+    pub fn has_pending_text(&self) -> bool {
+        self.telex.debug_lengths() != (0, 0) || !self.telex.is_empty()
     }
 
     pub fn held_mods(&self) -> HeldPhysMods {
@@ -91,14 +95,14 @@ impl KeyEngine {
     pub fn on_window_change(&mut self) {
         self.telex.clear();
         self.activity.reset();
+        self.chat.close();
     }
 
     pub fn apply_config(&mut self, next: EngineRuntimeConfig) {
-        if next.effective_vi != self.cfg.effective_vi
-            || next.suspended
-            || next.telex != self.cfg.telex
-        {
+        if next.focus_window_key != self.cfg.focus_window_key || next.suspended {
             self.telex.clear();
+        } else if next.effective_vi != self.cfg.effective_vi || next.telex != self.cfg.telex {
+            self.telex.lock_stale_syllable();
         }
         if next.suspended || next.target_hotkey != self.cfg.target_hotkey {
             self.matcher.disarm();
@@ -123,7 +127,7 @@ impl KeyEngine {
         let slot = usize::from(key.code).min(self.last_down.len() - 1);
         if !key.down {
             self.last_down[slot] = None;
-            let toggled = self.feed_hotkeys(key.code, VAL_RELEASE).0;
+            let toggled = self.feed_hotkeys(key.code, VAL_RELEASE, true).0;
             self.activity.on_release(key.code);
             let swallow = std::mem::take(&mut self.swallowed[slot]);
             return KeyOutcome { swallow, toggled, replacement: None };
@@ -133,7 +137,9 @@ impl KeyEngine {
             .is_some_and(|prev| key.now.saturating_duration_since(prev) < REPEAT_WINDOW);
         self.last_down[slot] = Some(key.now);
         if repeat {
-            if !is_modifier_key(key.code) {
+            if key.code == KEY_BACKSPACE {
+                self.telex.on_backspace();
+            } else if !is_modifier_key(key.code) && key.code != KEY_CAPSLOCK {
                 self.telex.clear();
             }
             self.swallowed[slot] = false;
@@ -146,24 +152,27 @@ impl KeyEngine {
     }
 
     /// `(đổi VI / EN, bung gõ tắt)`.
-    fn feed_hotkeys(&mut self, code: u16, value: i32) -> (bool, bool) {
+    fn feed_hotkeys(&mut self, code: u16, value: i32, may_type: bool) -> (bool, bool) {
         let suspended = self.cfg.suspended;
         let toggled = self.matcher.feed(code, value, self.cfg.target_hotkey, suspended);
         if toggled {
             self.cfg.effective_vi = !self.cfg.effective_vi;
-            self.telex.clear();
+            self.telex.lock_stale_syllable();
         }
         let snippet_hotkey = self
             .cfg
             .snippet_hotkey
-            .filter(|_| self.cfg.snippets_enabled && !self.cfg.snippets.is_empty());
+            .filter(|_| may_type && self.cfg.snippets_enabled && !self.cfg.snippets.is_empty());
         let snippet = self.snippet_matcher.feed(code, value, snippet_hotkey, suspended);
         (toggled, snippet)
     }
 
     fn on_press(&mut self, key: KeyInput) -> KeyOutcome {
         let code = key.code;
-        let (toggled, snippet) = self.feed_hotkeys(code, VAL_PRESS);
+        let held = self.matcher.current_mods();
+        let shortcut_held = held.ctrl || held.alt || held.meta;
+        let may_type = self.chat.allows(self.cfg.in_game, code, shortcut_held, key.now);
+        let (toggled, snippet) = self.feed_hotkeys(code, VAL_PRESS, may_type);
         if toggled {
             return KeyOutcome { toggled, ..KeyOutcome::swallowed() };
         }
@@ -174,8 +183,16 @@ impl KeyEngine {
             };
         }
 
+        if !may_type {
+            self.telex.clear();
+            return KeyOutcome::default();
+        }
+
         let state = self.activity.on_press(code, key.now);
-        if state.expired_stale || state.bypass_chord {
+        if state.expired_stale {
+            self.telex.lock_stale_syllable();
+        }
+        if state.bypass_chord {
             self.telex.clear();
         }
         if state.bypass_chord || is_modifier_key(code) || code == KEY_CAPSLOCK {
@@ -228,6 +245,7 @@ mod tests {
             let config = Config::default();
             let engine = KeyEngine::new(EngineRuntimeConfig {
                 effective_vi: vietnamese,
+                in_game: false,
                 focus_window_key: String::new(),
                 shift_backspace: false,
                 telex: config.telex,
@@ -321,7 +339,7 @@ mod tests {
         assert!(!b.key(31, true).swallow, "Ctrl+S reaches the app");
         b.key(31, false);
         b.key(CTRL, false);
-        assert!(!b.engine.has_pending_word());
+        assert!(!b.engine.has_pending_text());
 
         b.text("a");
         b.engine.forget_word();
@@ -337,6 +355,26 @@ mod tests {
         let repeated = b.key(31, true);
         assert!(!repeated.swallow && repeated.replacement.is_none());
         assert!(!b.key(31, false).swallow, "release follows the repeated press");
+    }
+
+    /// Ép VI ngay trong trận (lỡ bấm Ctrl+Shift): phím kỹ năng vẫn phải tới game đủ, đúng thứ tự.
+    #[test]
+    fn skill_keys_are_never_swallowed_in_a_match() {
+        let mut b = Bench::new(true);
+        b.engine.cfg.in_game = true;
+        let keys = "qwerdfddddefasawqwerreexsjeedd";
+        b.text(keys);
+        assert_eq!(b.screen, keys);
+        b.key(CTRL, true);
+        assert!(!b.key(F1, true).swallow, "snippet hotkey reaches the game");
+    }
+
+    #[test]
+    fn in_game_chat_accepts_vietnamese_between_enters() {
+        let mut b = Bench::new(true);
+        b.engine.cfg.in_game = true;
+        b.text("dd\ndduwowngf giuwax\ndd");
+        assert_eq!(b.screen, "dd\nđường giữa\ndd");
     }
 
     #[test]

@@ -8,6 +8,9 @@ use crate::state::DaemonCore;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineRuntimeConfig {
     pub effective_vi: bool,
+    /// Trong trận: chỉ bỏ dấu khi khung chat mở (`windows/game_chat.rs`).
+    #[cfg(windows)]
+    pub in_game: bool,
     pub shift_backspace: bool,
     pub focus_window_key: String,
     pub telex: TelexConfig,
@@ -27,6 +30,8 @@ pub fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
         .unwrap_or_default();
     EngineRuntimeConfig {
         effective_vi: core.engine_vietnamese(),
+        #[cfg(windows)]
+        in_game: core.runtime.is_in_game(),
         shift_backspace: core.use_shift_backspace(),
         focus_window_key,
         telex: core.config.telex.clone(),

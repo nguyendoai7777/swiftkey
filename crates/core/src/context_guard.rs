@@ -31,6 +31,33 @@ const KNOWN_GAME_PREFIXES: &[&str] = &[
     "org.libretro.retroarch",
     "org.vinegarhq.sober",
     "minecraft",
+    // TFT bản riêng (Unreal): `TFTClient.exe` chỉ mở `TFTClient-Win64-Shipping.exe`.
+    "tftclient",
+    // Age of Empires: bản DE (`AoE2DE_s`…), Mobile / Retold, bản cũ (`age2_x1`, `age3y`), AoE4 (`RelicCardinal`).
+    "aoede",
+    "aoe1de",
+    "aoe2de",
+    "aoe3de",
+    "aomrt",
+    "age2_",
+    "age3",
+    "reliccardinal",
+];
+
+/// Bản phát hành của mọi game Unreal Engine: `<tên>-Win64-Shipping`, `<tên>-WinGDK-Shipping`.
+const UNREAL_SHIPPING_SUFFIX: &str = "-shipping";
+
+/// Cửa sổ ngoài trận (đăng nhập, sảnh, thư viện): vẫn tự chuyển EN, nhưng ô chat luôn mở nên không theo nhịp Enter của trận.
+const GAME_LAUNCHER_IDS: &[&str] = &[
+    "lutris",
+    "heroic",
+    "prismlauncher",
+    "riot client",
+    "riotclientux",
+    "riotclientservices",
+    "leagueclient",
+    "leagueclientux",
+    "leagueclientuxrender",
 ];
 
 const KNOWN_GAME_IDS: &[&str] = &[
@@ -45,11 +72,17 @@ const KNOWN_GAME_IDS: &[&str] = &[
     "hl2_linux",
     "valheim",
     "osu!",
+    "riot client",
     "riotclientux",
     "riotclientservices",
     "leagueclient",
     "leagueclientux",
+    "leagueclientuxrender",
     "league of legends",
+    "empires",
+    "empiresx",
+    "empires2",
+    "aok hd",
 ];
 
 /// Kiểm tra cửa sổ hiện tại có thuộc họ trình soạn thảo VS Code / Monaco hay không.
@@ -89,6 +122,8 @@ pub fn detect_game_window(
         .iter()
         .any(|p| app.starts_with(p) || wm.starts_with(p))
         || KNOWN_GAME_IDS.iter().any(|&id| app == id || wm == id)
+        || app.ends_with(UNREAL_SHIPPING_SUFFIX)
+        || wm.ends_with(UNREAL_SHIPPING_SUFFIX)
     {
         return Some(pretty_game_label(focus));
     }
@@ -111,6 +146,14 @@ pub fn detect_game_window(
     }
 
     None
+}
+
+/// Cửa sổ đã nhận là game có phải trình khởi chạy / sảnh (không phải trong trận) hay không.
+pub fn is_game_launcher(focus: &FocusContext) -> bool {
+    [&focus.app_id, &focus.wm_class].into_iter().any(|raw| {
+        let id = normalize_app_id(raw);
+        GAME_LAUNCHER_IDS.contains(&id.strip_suffix(".exe").unwrap_or(&id))
+    })
 }
 
 /// Kiểm tra có nên tạm ngắt biến đổi Telex ngay trong cửa sổ hiện tại (mà không đổi biểu tượng `VI` ở khay):
@@ -240,6 +283,32 @@ mod tests {
         };
         assert!(detect_game_window(&vscode, &desktop_games).is_none());
         assert!(is_vscode_family(&vscode));
+    }
+
+    #[test]
+    fn detects_tft_standalone_and_age_of_empires() {
+        let detected = |id: &str| {
+            let focus = FocusContext { app_id: id.into(), wm_class: id.into(), ..FocusContext::default() };
+            detect_game_window(&focus, &HashSet::new()).is_some()
+        };
+        for id in [
+            "TFTClient-Win64-Shipping",
+            "TFTClient",
+            "League of Legends",
+            "Riot Client",
+            "AoE2DE_s",
+            "AoE3DE_s",
+            "RelicCardinal",
+            "age2_x1",
+            "EMPIRESX",
+            "AoK HD",
+            "Palworld-Win64-Shipping",
+        ] {
+            assert!(detected(id), "{id}");
+        }
+        for id in ["chrome", "Code", "WINWORD", "Discord", "explorer", "claude"] {
+            assert!(!detected(id), "{id}");
+        }
     }
 
     #[test]

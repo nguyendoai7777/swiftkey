@@ -423,6 +423,12 @@ impl RuntimeMode {
         !context_guard::should_suspend_telex_in_widget(config, self.focus.as_ref())
     }
 
+    /// Đang trong trận (không tính sảnh / trình khởi chạy), kể cả khi người dùng đã ép bật VI.
+    pub fn is_in_game(&self) -> bool {
+        matches!(self.exclusion, Some(ExclusionMatch::Game { .. }))
+            && self.focus.as_ref().is_some_and(|f| !context_guard::is_game_launcher(f))
+    }
+
     pub fn use_shift_backspace(&self) -> bool {
         self.focus
             .as_ref()
@@ -445,6 +451,21 @@ impl RuntimeMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forcing_vietnamese_in_a_match_still_reports_in_game() {
+        let mut cfg = Config::default();
+        let mut rt = RuntimeMode::default();
+        let window = |id: &str| FocusContext { app_id: id.into(), ..FocusContext::default() };
+        rt.on_focus_changed(&cfg, window("TFTClient-Win64-Shipping"));
+        assert!(rt.is_in_game() && !rt.effective_vietnamese(&cfg));
+        rt.toggle_manual(&mut cfg);
+        assert!(rt.is_in_game() && rt.effective_vietnamese(&cfg));
+        rt.on_focus_changed(&cfg, window("LeagueClientUx"));
+        assert!(!rt.is_in_game() && !rt.effective_vietnamese(&cfg));
+        rt.on_focus_changed(&cfg, window("chrome"));
+        assert!(!rt.is_in_game() && rt.effective_vietnamese(&cfg));
+    }
 
     #[test]
     fn auto_switches_to_en_and_restores_vi_on_focus_leave() {

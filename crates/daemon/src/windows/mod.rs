@@ -1,6 +1,7 @@
 //! Tiến trình nền trên Windows: IPC qua named pipe, khay, hook bàn phím. Lõi Telex, cấu hình, luật loại trừ dùng chung với Linux.
 
 mod focus;
+mod game_chat;
 mod input;
 mod integrity;
 mod key_engine;

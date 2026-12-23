@@ -12,7 +12,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowTextW,
+    EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows_sys::core::BOOL;
@@ -20,21 +20,35 @@ use windows_sys::core::BOOL;
 /// Tiến trình vỏ chứa cửa sổ của app Store (UWP); app thật là cửa sổ con thuộc tiến trình khác.
 const UWP_HOST: &str = "ApplicationFrameHost";
 
+const GAME_LIBRARY_DIRS: [&str; 3] =
+    [r"\steamapps\common\", r"\xboxgames\", r"\gog games\"];
+/// LoL, Unreal, Unity, Source.
+const GAME_WINDOW_CLASSES: [&str; 4] =
+    ["RiotWindowClass", "UnrealWindow", "UnityWndClass", "Valve001"];
+
 pub struct FocusedWindow {
     pub context: FocusContext,
-    /// Exe nằm trong thư viện Steam.
+    /// Nhận theo thư mục cài hoặc lớp cửa sổ của engine game; tên exe đã biết thì lõi tự nhận (`context_guard`).
     pub is_game: bool,
 }
 
-/// `None`: không đọc được tiến trình, hoặc là chính daemon (menu khay).
+/// `None`: không có cửa sổ, hoặc là chính daemon (menu khay). Tiến trình không cho đọc (chống gian lận) thì vẫn báo, mã là lớp
+/// cửa sổ — bỏ qua thì daemon tưởng còn ở ứng dụng trước và để nguyên tiếng Việt trong game.
 pub fn describe(hwnd: HWND) -> Option<FocusedWindow> {
-    let (pid, exe) = window_process(hwnd)?;
+    let class = window_class(hwnd);
+    let (pid, exe) = match window_process(hwnd) {
+        Some((pid, exe)) => (pid, Some(exe)),
+        None => (window_pid(hwnd)?, None),
+    };
     if pid == std::process::id() {
         return None;
     }
-    let id = exe.file_stem()?.to_string_lossy().into_owned();
+    let id = exe
+        .as_deref()
+        .and_then(Path::file_stem)
+        .map_or_else(|| class.clone(), |stem| stem.to_string_lossy().into_owned());
     Some(FocusedWindow {
-        is_game: is_steam_game(&exe),
+        is_game: exe.as_deref().is_some_and(is_in_game_library) || is_game_window_class(&class, &id),
         context: FocusContext {
             app_id: id.clone(),
             wm_class: id,
@@ -128,8 +142,22 @@ fn window_title(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
 
-fn is_steam_game(exe: &Path) -> bool {
-    exe.to_string_lossy().to_ascii_lowercase().contains(r"\steamapps\common\")
+fn window_class(hwnd: HWND) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: `buf` đúng độ dài truyền vào.
+    let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..len.max(0) as usize])
+}
+
+fn is_in_game_library(exe: &Path) -> bool {
+    let path = exe.to_string_lossy().to_ascii_lowercase();
+    GAME_LIBRARY_DIRS.iter().any(|dir| path.contains(dir))
+}
+
+fn is_game_window_class(class: &str, id: &str) -> bool {
+    // Trình soạn Unreal dùng chung lớp cửa sổ với game.
+    let is_editor = id.starts_with("UnrealEditor") || id.starts_with("UE4Editor");
+    !is_editor && GAME_WINDOW_CLASSES.contains(&class)
 }
 
 #[cfg(test)]
@@ -137,9 +165,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_steam_library_paths() {
-        assert!(is_steam_game(Path::new(r"D:\SteamLibrary\steamapps\common\dota 2 beta\dota2.exe")));
-        assert!(!is_steam_game(Path::new(r"C:\Program Files (x86)\Steam\steam.exe")));
+    fn recognizes_games_by_library_and_engine() {
+        assert!(is_in_game_library(Path::new(r"D:\SteamLibrary\steamapps\common\dota 2 beta\dota2.exe")));
+        assert!(is_in_game_library(Path::new(r"C:\XboxGames\Age of Empires IV\Content\cardinal.exe")));
+        assert!(!is_in_game_library(Path::new(r"C:\Program Files (x86)\Steam\steam.exe")));
+        assert!(is_game_window_class("RiotWindowClass", "RiotWindowClass"));
+        assert!(!is_game_window_class("UnrealWindow", "UnrealEditor"));
+        assert!(!is_game_window_class("Chrome_WidgetWin_1", "chrome"));
     }
 
     #[test]

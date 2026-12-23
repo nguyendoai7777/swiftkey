@@ -235,7 +235,7 @@ impl HookState {
             self.engine.forget_word();
             swallow = false;
         }
-        self.set_mouse_watch(self.engine.has_pending_word());
+        self.set_mouse_watch(self.engine.has_pending_text());
         swallow
     }
 
