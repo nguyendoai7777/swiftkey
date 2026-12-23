@@ -5067,6 +5067,7 @@ dependencies = [
 name = "swiftkey-daemon"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "libc",
  "log",
  "serde",
@@ -5082,6 +5083,7 @@ name = "swiftkey-ui"
 version = "0.1.0"
 dependencies = [
  "devtool",
+ "embed-resource",
  "log",
  "materiant",
  "serde",

@@ -20,6 +20,7 @@ use swiftkey_core::paths::SystemHealth;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::sync::mpsc::unbounded_channel;
+use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -35,6 +36,12 @@ pub enum DaemonEvent {
     Toggle,
     Focus(focus::FocusedWindow),
     Tray(TrayAction),
+}
+
+/// Bản phát hành không có console riêng: mượn console của terminal đang gọi (`swiftkey status`) để in kết quả.
+pub fn attach_parent_console() {
+    // SAFETY: không có điều kiện trước; không có console cha hoặc đã có console thì chỉ trả lỗi.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
 pub async fn run_daemon(pipe: PathBuf, open_ui_on_start: bool, initial_tab: usize) {

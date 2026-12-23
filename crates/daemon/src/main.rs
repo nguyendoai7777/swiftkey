@@ -1,5 +1,8 @@
 //! Điểm vào của `swiftkey` (daemon nền siêu nhẹ). Linux: IPC Unix socket, khay SNI, GNOME Focus Bridge ở đây; Windows: `windows/`.
 
+// Bản phát hành chạy nền, không mở cửa sổ console; bản debug giữ console để xem log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(any(target_os = "linux", windows))]
 mod engine_config;
 #[cfg(any(target_os = "linux", windows))]
@@ -83,6 +86,8 @@ fn main() {
 }
 
 fn cli_command(req: Request) {
+    #[cfg(windows)]
+    windows::attach_parent_console();
     let sock = paths::daemon_socket();
     match ipc::send_request(&sock, &req) {
         Ok(Response::Status(st)) => {
