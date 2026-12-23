@@ -1,5 +1,5 @@
 {
-  "uuid": "swiftkey-focus@sandtechs.com",
+  "uuid": "swiftkey-focus",
   "name": "Swiftkey Focus Bridge",
   "description": "Reports focused window appId/wmClass and GNOME Overview state to Swiftkey for zero-latency per-app EN switching.",
   "shell-version": ["45", "46", "47", "48", "49", "50"],

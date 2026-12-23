@@ -1,11 +1,13 @@
 //! Máy trạng thái bộ gõ Telex thuần viết từ con số 0 (S-1): không vùng đệm gạch chân (`preedit`),
 //! chỉ xuất lệnh xoá lùi tối thiểu `(backspaces, replacement)` khi âm tiết thực sự biến đổi.
 
+pub(crate) mod english_guard;
 pub mod syllable;
 pub mod tables;
 
 use crate::config::{SnippetEntry, TelexConfig};
 
+use english_guard::is_plausible_english_word;
 use syllable::{
     StepOutcome, is_plausible_vietnamese, parse_syllable, render_with_repositioned_tone,
     try_apply_telex,
@@ -195,10 +197,14 @@ impl TelexEngine {
                         syl.vowels[i + 1].base = BaseVowel::Ow;
                     }
                 }
-                if cfg.auto_restore_english && !is_plausible_vietnamese(&syl) {
-                    self.locked_raw = true;
-                    let restored = self.raw_keys.clone();
-                    return self.commit_diff(restored);
+                if !is_plausible_vietnamese(&syl) {
+                    if cfg.auto_restore_english && is_plausible_english_word(&self.raw_keys) {
+                        self.locked_raw = true;
+                        let restored = self.raw_keys.clone();
+                        return self.commit_diff(restored);
+                    }
+                    self.displayed = appended;
+                    return TelexOutput::PassThrough;
                 }
                 if syl.tone != Tone::None || syl.vowels.iter().any(|v| v.base == BaseVowel::Ow) {
                     let adjusted = render_with_repositioned_tone(
@@ -211,7 +217,7 @@ impl TelexEngine {
                         return self.commit_diff(adjusted);
                     }
                 }
-            } else if cfg.auto_restore_english {
+            } else if cfg.auto_restore_english && is_plausible_english_word(&self.raw_keys) {
                 self.locked_raw = true;
                 let restored = self.raw_keys.clone();
                 return self.commit_diff(restored);
@@ -373,11 +379,27 @@ mod tests {
     #[test]
     fn auto_restores_english_words_and_bypasses_urls() {
         let cfg = TelexConfig::default();
-        assert_eq!(type_seq("text next window style", &cfg), "text next window style");
+        assert_eq!(
+            type_seq("text next window style task shift hard browser user book", &cfg),
+            "text next window style task shift hard browser user book"
+        );
         assert_eq!(
             type_seq("https://sandtechs.com/fastcast.deb user@domain.vn", &cfg),
             "https://sandtechs.com/fastcast.deb user@domain.vn"
         );
+    }
+
+    #[test]
+    fn preserves_vietnamese_tone_on_fat_finger_typos_so_single_backspace_fixes_it() {
+        let cfg = TelexConfig::default();
+        // Gõ "taijh" giữ nguyên "tạih" (không bung về "taijh"), xoá 1 ký tự bằng Backspace ra ngay "tại"!
+        assert_eq!(type_seq("taijh", &cfg), "tạih");
+        assert_eq!(type_seq("taijh\x08", &cfg), "tại");
+        assert_eq!(type_seq("cuarg", &cfg), "củag");
+        assert_eq!(type_seq("cuarg\x08", &cfg), "của");
+        assert_eq!(type_seq("tieensk\x08", &cfg), "tiến");
+        assert_eq!(type_seq("ungwsd\x08", &cfg), "ứng");
+        assert_eq!(type_seq("ddangk\x08", &cfg), "đang");
     }
 
     #[test]

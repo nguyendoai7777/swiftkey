@@ -1,4 +1,4 @@
-//! Cầu nối D-Bus nhận sự kiện đổi cửa sổ từ GNOME Shell Extension `swiftkey-focus@sandtechs.com`.
+//! Cầu nối D-Bus nhận sự kiện đổi cửa sổ từ GNOME Shell Extension `swiftkey-focus`.
 
 use swiftkey_core::app_list::FocusApp;
 use swiftkey_core::config::FocusContext;

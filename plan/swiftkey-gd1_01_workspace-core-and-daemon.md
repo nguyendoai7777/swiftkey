@@ -14,7 +14,7 @@
 ## 1. Làm gì
 - Khởi tạo Cargo workspace 3 crate (`swiftkey-core`, `swiftkey-daemon`, `swiftkey-ui`), `i18n/{vi,en}.toml` đồng bộ khoá.
 - Xây dựng `swiftkey-core`: cấu hình nguyên tử `config.json` (camelCase), mô hình `Hotkey` hỗ trợ cả tổ hợp chỉ phím bổ trợ (`Ctrl+Shift` mặc định) lẫn phím chính + lịch sử ghi đè như `fastcast`, danh sách ứng dụng loại trừ (`excludedApps` + `excludeGnomeOverview` + `excludeAppCenter`), bộ quét `.desktop` + icon Linux, IPC Unix socket.
-- Xây dựng `swiftkey-daemon` (bin `swiftkey`): vòng sự kiện đơn luồng nhẹ (~3 MB RAM), máy trạng thái tự động chuyển `VI ↔ EN` khi đổi focus sang ứng dụng loại trừ và khôi phục khi rời đi, khay hệ thống SNI (`VI` / `EN`), cầu nối D-Bus nhận tín hiệu từ GNOME Focus Bridge (`swiftkey-focus@sandtechs.com`).
+- Xây dựng `swiftkey-daemon` (bin `swiftkey`): vòng sự kiện đơn luồng nhẹ (~3 MB RAM), máy trạng thái tự động chuyển `VI ↔ EN` khi đổi focus sang ứng dụng loại trừ và khôi phục khi rời đi, khay hệ thống SNI (`VI` / `EN`), cầu nối D-Bus nhận tín hiệu từ GNOME Focus Bridge (`swiftkey-focus`).
 
 ## 2. Không làm trong task này
 - Chưa grab bàn phím `evdev` / `uinput` (làm ở `swiftkey-gd2_02`).

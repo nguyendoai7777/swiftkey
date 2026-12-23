@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::telex::tables::non_ascii_vietnamese_pairs;
 
-pub const MANAGED_HEADER: &str = "// X-Swiftkey-Managed-XKB: v4";
+pub const MANAGED_HEADER: &str = "// X-Swiftkey-Managed-XKB: v5";
 /// `<FK19>` (`KEY_F19 = 189`, XKB `197`) — đóng vai `ISO_Level3_Shift` (`Mod5`), không bị `inet(evdev)` ghi đè.
 pub const EVDEV_KEY_F19_LVL3: u16 = 189;
 /// `<FK24>` (`KEY_F24 = 194`, XKB `202`) — đóng vai `ISO_Level5_Shift` (`Mod3`), không bị `inet(evdev)` ghi đè.
@@ -64,14 +64,46 @@ const ALPHA_KEYS: [AlphaKeySpec; 26] = [
     AlphaKeySpec { xkb_name: "AB07", evdev_code: 50, lo: 'm', hi: 'M' },
 ];
 
-/// Sinh nội dung tệp `~/.config/xkb/symbols/us` mở rộng từ `%S/us(basic)`.
+// 21 phím chữ số & dấu câu chuẩn của `us(basic)` — khai báo tường minh 100% thay vì dùng `include "%S/us(basic)"`
+// vì `xkbcomp` của máy chủ XWayland (Lark, TeamViewer, X11) không hỗ trợ biến `%S` và sẽ làm liệt các phím chưa ghi đè!
+const US_PUNCT_DIGIT_KEYS: [(&str, &str, &str); 21] = [
+    ("TLDE", "grave", "asciitilde"),
+    ("AE01", "1", "exclam"),
+    ("AE02", "2", "at"),
+    ("AE03", "3", "numbersign"),
+    ("AE04", "4", "dollar"),
+    ("AE05", "5", "percent"),
+    ("AE06", "6", "asciicircum"),
+    ("AE07", "7", "ampersand"),
+    ("AE08", "8", "asterisk"),
+    ("AE09", "9", "parenleft"),
+    ("AE10", "0", "parenright"),
+    ("AE11", "minus", "underscore"),
+    ("AE12", "equal", "plus"),
+    ("AD11", "bracketleft", "braceleft"),
+    ("AD12", "bracketright", "braceright"),
+    ("AC10", "semicolon", "colon"),
+    ("AC11", "apostrophe", "quotedbl"),
+    ("BKSL", "backslash", "bar"),
+    ("AB08", "comma", "less"),
+    ("AB09", "period", "greater"),
+    ("AB10", "slash", "question"),
+];
+
+/// Sinh nội dung tệp `~/.config/xkb/symbols/us` độc lập hoàn toàn (tương thích 100% cả `libxkbcommon` Wayland lẫn `xkbcomp` XWayland).
 pub fn generate_xkb_symbols_us() -> String {
     let pairs = non_ascii_vietnamese_pairs();
-    let mut out = String::with_capacity(4200);
+    let mut out = String::with_capacity(5600);
     out.push_str(MANAGED_HEADER);
     out.push_str("\ndefault partial alphanumeric_keys modifier_keys\n");
     out.push_str("xkb_symbols \"basic\" {\n");
-    out.push_str("    include \"%S/us(basic)\"\n\n");
+    out.push_str("    name[Group1] = \"English (US)\";\n\n");
+
+    for &(kname, normal, shifted) in &US_PUNCT_DIGIT_KEYS {
+        out.push_str(&format!("    key <{kname}> {{ [ {normal}, {shifted} ] }};\n"));
+    }
+    out.push('\n');
+
     out.push_str("    key <FK19> {\n");
     out.push_str("        type[Group1] = \"ONE_LEVEL\",\n");
     out.push_str("        symbols[Group1] = [ ISO_Level3_Shift ]\n");
@@ -86,7 +118,12 @@ pub fn generate_xkb_symbols_us() -> String {
     for (key_idx, spec) in ALPHA_KEYS.iter().enumerate() {
         let base = key_idx * 3;
         if base >= pairs.len() {
-            break;
+            // Khai báo tường minh cả các phím chữ cuối bảng (`b`, `n`, `m`) để XWayland `xkbcomp` không bao giờ thiếu phím!
+            out.push_str(&format!(
+                "    key <{}> {{ [ {}, {} ] }};\n",
+                spec.xkb_name, spec.lo, spec.hi
+            ));
+            continue;
         }
         let fmt_slot = |slot_idx: usize| -> (String, String) {
             if let Some(&(lo, hi)) = pairs.get(slot_idx) {
@@ -385,10 +422,19 @@ mod tests {
         assert!(!sp.alphabetic_type);
 
         let xkb_text = generate_xkb_symbols_us();
+        assert!(!xkb_text.contains("%S"), "cấm dùng %S vì xkbcomp XWayland không hỗ trợ");
         assert!(xkb_text.contains("EIGHT_LEVEL_ALPHABETIC"));
         assert!(xkb_text.contains("key <FK19>"));
         assert!(xkb_text.contains("key <FK24>"));
         assert!(xkb_text.contains("U1EE7")); // ủ
         assert!(xkb_text.contains("U1EF9")); // ỹ
+
+        // Phải có đủ toàn bộ 26 phím chữ (kể cả b, n, m) và 21 phím số / dấu câu chuẩn US QWERTY cho XWayland!
+        for spec in ALPHA_KEYS {
+            assert!(xkb_text.contains(&format!("key <{}>", spec.xkb_name)));
+        }
+        for (kname, _, _) in US_PUNCT_DIGIT_KEYS {
+            assert!(xkb_text.contains(&format!("key <{kname}>")));
+        }
     }
 }

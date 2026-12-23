@@ -63,7 +63,7 @@ pub fn render_hotkeys_page(
         for (idx, entry) in binding.history.iter().enumerate() {
             let id = SharedString::from(format!("hk-hist-{idx}"));
             let label = match entry.hotkey {
-                Some(hk) => hk.display_label(compact),
+                Some(hk) => hk.display_label(false),
                 None => i18n.t("hotkeys.none").to_owned(),
             };
             let w = entity_weak.clone();

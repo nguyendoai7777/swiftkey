@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const EXTENSION_UUID: &str = "swiftkey-focus@sandtechs.com";
+pub const EXTENSION_UUID: &str = "swiftkey-focus";
 const MAX_UNIX_SUN_PATH: usize = 100;
 
 /// Tên thư mục ứng dụng theo chế độ build (`swiftkey.dev` cho bản debug để tách biệt bản cài).
@@ -71,11 +71,13 @@ pub fn gnome_extension_source() -> Option<PathBuf> {
     }
     if let Ok(exe) = env::current_exe() {
         for ancestor in exe.ancestors().take(5) {
-            let candidate = ancestor
-                .join("packaging/gnome-extension")
-                .join(EXTENSION_UUID);
-            if candidate.join("metadata.json").is_file() {
-                return Some(candidate);
+            for candidate in [
+                ancestor.join("packaging/gnome-extension").join(EXTENSION_UUID),
+                ancestor.join("packaging/gnome-extension"),
+            ] {
+                if candidate.join("metadata.json").is_file() {
+                    return Some(candidate);
+                }
             }
         }
         let shared = PathBuf::from("/usr/share/swiftkey/gnome-extension").join(EXTENSION_UUID);

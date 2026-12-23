@@ -35,7 +35,7 @@ export CARGO_TARGET_DIR="$root/swiftkey/target/$(xd_target_name "$repo" swiftkey
 dev="$root/swiftkey/target/dev"
 mkdir -p "$dev"
 export SWIFTKEY_DATA_DIR="$dev/data" SWIFTKEY_CONFIG_FILE="$dev/config.json"
-export SWIFTKEY_GNOME_EXT_SRC="$repo/packaging/gnome-extension/swiftkey-focus@sandtechs.com"
+export SWIFTKEY_GNOME_EXT_SRC="$repo/packaging/gnome-extension/swiftkey-focus"
 echo "swiftkey từ $repo (chế độ: $mode, dữ liệu dev: $dev)"
 
 swiftkey_dev_desktop_entry() {

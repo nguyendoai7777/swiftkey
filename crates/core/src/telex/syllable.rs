@@ -268,6 +268,9 @@ pub(crate) fn try_apply_telex(
     let Some(mut syl) = parse_syllable(displayed) else {
         return StepOutcome::NotApplicable;
     };
+    if !VALID_CODAS.contains(&syl.coda.as_str()) {
+        return StepOutcome::NotApplicable;
+    }
 
     // 2. Phím dấu thanh `s, f, r, x, j` và phím xoá dấu `z`.
     if let Some(new_tone) = Tone::from_telex_key(lower) {

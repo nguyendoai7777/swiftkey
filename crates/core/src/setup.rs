@@ -225,20 +225,20 @@ mod tests {
     #[test]
     fn appends_uuid_to_gsettings_array() {
         assert_eq!(
-            append_gvariant_string_array("@as []", "swiftkey-focus@sandtechs.com"),
-            Some("['swiftkey-focus@sandtechs.com']".to_owned())
+            append_gvariant_string_array("@as []", "swiftkey-focus"),
+            Some("['swiftkey-focus']".to_owned())
         );
         assert_eq!(
             append_gvariant_string_array(
                 "['ubuntu-appindicators@ubuntu.com']",
-                "swiftkey-focus@sandtechs.com"
+                "swiftkey-focus"
             ),
-            Some("['ubuntu-appindicators@ubuntu.com', 'swiftkey-focus@sandtechs.com']".to_owned())
+            Some("['ubuntu-appindicators@ubuntu.com', 'swiftkey-focus']".to_owned())
         );
         assert_eq!(
             append_gvariant_string_array(
-                "['swiftkey-focus@sandtechs.com']",
-                "swiftkey-focus@sandtechs.com"
+                "['swiftkey-focus']",
+                "swiftkey-focus"
             ),
             None
         );

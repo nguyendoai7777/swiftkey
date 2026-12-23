@@ -18,7 +18,7 @@
 - **Đã có sẵn để dùng**:
   - `crates/core/src/config.rs`: `TelexConfig { modern_tone, free_tone, auto_restore_english, bypass_urls }`, `RuntimeMode` (tự chuyển EN khi khớp `excludedApps` / `GNOME Overview` / `App Center` và khôi phục khi rời đi).
   - `crates/core/src/hotkey.rs`: `Hotkey` (mặc định `Ctrl+Shift`), `HotkeyBinding` kèm lịch sử.
-  - `crates/daemon/src/main.rs` & `state.rs`: daemon đơn luồng (`RssAnon` ~436 kB, binary release 3.0 MB), khay SNI, cầu nối D-Bus `com.sandtechs.Swiftkey` ↔ `swiftkey-focus@sandtechs.com`.
+  - `crates/daemon/src/main.rs` & `state.rs`: daemon đơn luồng (`RssAnon` ~436 kB, binary release 3.0 MB), khay SNI, cầu nối D-Bus `com.sandtechs.Swiftkey` ↔ `swiftkey-focus`.
   - `crates/ui/`: hoàn chỉnh 3 trang (`Chung`, `Phím tắt`, `Ứng dụng loại trừ`) và `AppPicker` (`VirtualList` + `LruImageCache`).
 - **Soát lại khi làm**: giữ trần cỡ tệp ≤ 500 dòng (`node ../tools/check-size.mjs`), 100% unit test cho mọi tổ hợp nguyên âm + thanh điệu Telex.
 
