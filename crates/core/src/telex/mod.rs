@@ -22,10 +22,15 @@ pub enum TelexOutput {
     Transform { backspaces: u8, text: String },
 }
 
+const MAX_LINE_TAIL: usize = 64;
+
 #[derive(Debug, Default, Clone)]
 pub struct TelexEngine {
     displayed: Vec<char>,
     raw_keys: Vec<char>,
+    /// Đuôi dòng văn bản đang gõ trên màn hình (tối đa 64 ký tự) để `Ctrl+F1` luôn bung được từ gõ tắt
+    /// kể cả sau khi nghỉ tay lâu, đổi `VI/EN`, gõ sau dấu câu `,` hoặc lỡ bấm `Space` rồi `Backspace` lùi lại.
+    line_tail: Vec<char>,
     /// Đã chủ động hoàn tác trong từ hiện tại (vd `ooo` → `oo`) hoặc tự khôi phục tiếng Anh ⇒ tạm khoá tới khi xoá lùi về tiền tố hợp lệ.
     locked_raw: bool,
     /// Token hiện tại là URL / đường dẫn / email (`/`, `:`, `@`, `.com`) ⇒ khoá biến đổi tới khi gặp khoảng trắng hoặc xoá hết phần đuôi URL.
@@ -42,8 +47,21 @@ impl TelexEngine {
         self.displayed.is_empty() && !self.url_bypass
     }
 
-    /// Xoá sạch trạng thái từ đang gõ (khi nhấn `Space`, `Enter`, `Tab`, phím mũi tên, chuột hoặc đổi cửa sổ).
+    /// Xoá sạch toàn bộ trạng thái âm tiết và đuôi dòng (khi nhấn `Enter`, `Tab`, phím điều hướng, click chuột hoặc đổi cửa sổ).
     pub fn clear(&mut self) {
+        self.clear_syllable();
+        self.line_tail.clear();
+    }
+
+    /// Chỉ khoá ghép dấu Telex của âm tiết cũ (khi nghỉ tay > 3,5 giây hoặc đảo trạng thái trong cùng cửa sổ) nhưng GIỮ NGUYÊN
+    /// bộ đệm từ để `Ctrl+F1` vẫn bung gõ tắt bình thường.
+    pub fn lock_stale_syllable(&mut self) {
+        if !self.displayed.is_empty() {
+            self.locked_raw = true;
+        }
+    }
+
+    fn clear_syllable(&mut self) {
         self.displayed.clear();
         self.raw_keys.clear();
         self.locked_raw = false;
@@ -51,8 +69,26 @@ impl TelexEngine {
         self.url_tail_len = 0;
     }
 
+    fn push_tail(&mut self, ch: char) {
+        if self.line_tail.len() >= MAX_LINE_TAIL {
+            let drain = self.line_tail.len() + 1 - MAX_LINE_TAIL;
+            self.line_tail.drain(0..drain);
+        }
+        self.line_tail.push(ch);
+    }
+
+    fn replace_tail(&mut self, backspaces: u8, text: &str) {
+        for _ in 0..backspaces {
+            self.line_tail.pop();
+        }
+        for ch in text.chars() {
+            self.push_tail(ch);
+        }
+    }
+
     /// Cập nhật bộ đệm khi người dùng bấm phím `Backspace`; tự mở khoá lại Telex nếu phần chữ còn lại là âm tiết / phụ âm đầu tiếng Việt hợp lệ.
     pub fn on_backspace(&mut self) {
+        self.line_tail.pop();
         if self.url_bypass {
             self.url_tail_len = self.url_tail_len.saturating_sub(1);
             if self.url_tail_len == 0 {
@@ -78,57 +114,69 @@ impl TelexEngine {
 
     /// Ghi nhận ký tự thô khi đang ở chế độ `EN` để tổ hợp phím gõ tắt (`Ctrl+F1`) vẫn bung được cụm từ.
     pub fn feed_raw_char(&mut self, ch: char) {
-        if ch.is_whitespace() {
+        if matches!(ch, '\n' | '\r' | '\t') {
             self.clear();
+            return;
+        }
+        self.push_tail(ch);
+        if ch.is_whitespace() {
+            self.clear_syllable();
             return;
         }
         if ch.is_alphanumeric() || matches!(ch, '_' | '-') {
             self.displayed.push(ch);
             self.raw_keys.push(ch);
         } else {
-            self.clear();
+            self.clear_syllable();
         }
     }
 
     /// Đối chiếu từ vừa gõ với bảng `snippets` khi người dùng chủ động nhấn phím tắt gõ tắt (`Ctrl+F1`).
     pub fn try_expand_snippet(&mut self, snippets: &[SnippetEntry]) -> Option<(u8, String)> {
-        if self.displayed.is_empty() || self.url_bypass {
+        if !self.displayed.is_empty() && !self.url_bypass {
+            let disp_str: String = self.displayed.iter().collect();
+            let raw_str: String = self.raw_keys.iter().collect();
+            if let Some(replacement) = match_snippet_trigger(snippets, &disp_str, Some(&raw_str)) {
+                let backspaces = u8::try_from(self.displayed.len()).unwrap_or(u8::MAX);
+                self.clear_syllable();
+                self.replace_tail(backspaces, &replacement);
+                return Some((backspaces, replacement));
+            }
+        }
+
+        let tail_word_len = self
+            .line_tail
+            .iter()
+            .rev()
+            .take_while(|&&c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            .count();
+        if tail_word_len == 0 {
             return None;
         }
-        let disp_str: String = self.displayed.iter().collect();
-        let raw_str: String = self.raw_keys.iter().collect();
-        let disp_lower = disp_str.to_lowercase();
-        let raw_lower = raw_str.to_lowercase();
-
-        let matched = snippets
-            .iter()
-            .filter(|s| s.enabled && !s.trigger.is_empty() && !s.replacement.is_empty())
-            .find(|s| s.trigger == disp_str || s.trigger == raw_str)
-            .or_else(|| {
-                snippets
-                    .iter()
-                    .filter(|s| s.enabled && !s.trigger.is_empty() && !s.replacement.is_empty())
-                    .find(|s| {
-                        let t = s.trigger.to_lowercase();
-                        t == disp_lower || t == raw_lower
-                    })
-            })?;
-
-        let backspaces = u8::try_from(self.displayed.len()).unwrap_or(u8::MAX);
-        let replacement = matched.replacement.clone();
-        self.clear();
+        let start = self.line_tail.len() - tail_word_len;
+        let tail_word: String = self.line_tail[start..].iter().collect();
+        let replacement = match_snippet_trigger(snippets, &tail_word, None)?;
+        let backspaces = u8::try_from(tail_word_len).unwrap_or(u8::MAX);
+        self.clear_syllable();
+        self.replace_tail(backspaces, &replacement);
         Some((backspaces, replacement))
     }
 
     /// Đưa một ký tự vừa gõ vào máy trạng thái Telex.
     pub fn feed_char(&mut self, ch: char, cfg: &TelexConfig) -> TelexOutput {
-        if ch.is_whitespace() {
+        if matches!(ch, '\n' | '\r' | '\t') {
             self.clear();
+            return TelexOutput::PassThrough;
+        }
+        if ch.is_whitespace() {
+            self.clear_syllable();
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
 
         if self.url_bypass {
             self.url_tail_len += 1;
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
 
@@ -138,8 +186,9 @@ impl TelexEngine {
                 self.url_bypass = true;
                 self.url_tail_len = 1;
             } else {
-                self.clear();
+                self.clear_syllable();
             }
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
         if ch == '.' {
@@ -148,19 +197,22 @@ impl TelexEngine {
                 self.url_bypass = true;
                 self.url_tail_len = 1;
             } else {
-                self.clear();
+                self.clear_syllable();
             }
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
 
         if !ch.is_ascii_alphabetic() {
-            self.clear();
+            self.clear_syllable();
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
 
         if self.locked_raw {
             self.raw_keys.push(ch);
             self.displayed.push(ch);
+            self.push_tail(ch);
             return TelexOutput::PassThrough;
         }
 
@@ -204,6 +256,7 @@ impl TelexEngine {
                         return self.commit_diff(restored);
                     }
                     self.displayed = appended;
+                    self.push_tail(ch);
                     return TelexOutput::PassThrough;
                 }
                 if syl.tone != Tone::None || syl.vowels.iter().any(|v| v.base == BaseVowel::Ow) {
@@ -225,6 +278,7 @@ impl TelexEngine {
         }
 
         self.displayed = appended;
+        self.push_tail(ch);
         TelexOutput::PassThrough
     }
 
@@ -240,8 +294,32 @@ impl TelexEngine {
         let backspaces = (self.displayed.len() - prefix) as u8;
         let text: String = next[prefix..].iter().collect();
         self.displayed = next;
+        self.replace_tail(backspaces, &text);
         TelexOutput::Transform { backspaces, text }
     }
+}
+
+fn match_snippet_trigger(
+    snippets: &[SnippetEntry],
+    primary: &str,
+    secondary: Option<&str>,
+) -> Option<String> {
+    let p_low = primary.to_lowercase();
+    let s_low = secondary.map(str::to_lowercase);
+    snippets
+        .iter()
+        .filter(|s| s.enabled && !s.trigger.is_empty() && !s.replacement.is_empty())
+        .find(|s| s.trigger == primary || secondary.is_some_and(|sec| s.trigger == sec))
+        .or_else(|| {
+            snippets
+                .iter()
+                .filter(|s| s.enabled && !s.trigger.is_empty() && !s.replacement.is_empty())
+                .find(|s| {
+                    let t = s.trigger.to_lowercase();
+                    t == p_low || s_low.as_deref() == Some(t.as_str())
+                })
+        })
+        .map(|s| s.replacement.clone())
 }
 
 fn has_vietnamese_transform(chars: &[char]) -> bool {
@@ -454,6 +532,18 @@ mod tests {
         assert_eq!(
             engine.try_expand_snippet(&snippets),
             Some((1, "anh sẽ".to_owned()))
+        );
+
+        // Kể cả khi nghỉ tay lâu (`lock_stale_syllable`) hoặc lỡ gõ `kbg ` rồi bấm `Backspace` xoá dấu cách, `Ctrl+F1` vẫn bung chuẩn!
+        engine.clear();
+        for ch in "kbnm, kbg ".chars() {
+            let _ = engine.feed_char(ch, &cfg);
+        }
+        engine.on_backspace(); // xoá dấu cách cuối -> con trỏ về lại sau `kbg`
+        engine.lock_stale_syllable();
+        assert_eq!(
+            engine.try_expand_snippet(&snippets),
+            Some((3, "không bao giờ".to_owned()))
         );
     }
 

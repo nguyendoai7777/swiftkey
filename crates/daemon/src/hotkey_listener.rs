@@ -33,6 +33,7 @@ const INPUT_EVENT_SIZE: usize = 16;
 pub struct EngineRuntimeConfig {
     pub effective_vi: bool,
     pub shift_backspace: bool,
+    pub focus_window_key: String,
     pub telex: TelexConfig,
     pub target_hotkey: Option<Hotkey>,
     pub snippets_enabled: bool,
@@ -115,9 +116,15 @@ impl Drop for HotkeyHandle {
 }
 
 fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
+    let focus_window_key = core
+        .runtime
+        .focus()
+        .map(|f| swiftkey_core::config::normalize_app_id(f.primary_id()))
+        .unwrap_or_default();
     EngineRuntimeConfig {
         effective_vi: core.engine_vietnamese(),
         shift_backspace: core.use_shift_backspace(),
+        focus_window_key,
         telex: core.config.telex.clone(),
         target_hotkey: core.config.toggle_hotkey.current,
         snippets_enabled: core.config.snippets_enabled,
@@ -246,11 +253,10 @@ fn drain_commands(
             Ok(InputCommand::Shutdown) | Err(std_mpsc::TryRecvError::Disconnected) => return false,
             Err(std_mpsc::TryRecvError::Empty) => return true,
             Ok(InputCommand::Update(next)) => {
-                if next.effective_vi != st.cfg.effective_vi
-                    || next.suspended
-                    || next.telex != st.cfg.telex
-                {
+                if next.focus_window_key != st.cfg.focus_window_key || next.suspended {
                     st.telex.clear();
+                } else if next.effective_vi != st.cfg.effective_vi || next.telex != st.cfg.telex {
+                    st.telex.lock_stale_syllable();
                 }
                 if next.suspended || next.target_hotkey != st.cfg.target_hotkey {
                     st.matcher.disarm();
@@ -321,7 +327,7 @@ fn process_keyboard_key(
         .feed(code, val, st.cfg.target_hotkey, st.cfg.suspended);
     if triggered {
         st.cfg.effective_vi = !st.cfg.effective_vi;
-        st.telex.clear();
+        st.telex.lock_stale_syllable();
         let _ = toggle_tx.send(());
         if !is_modifier_key(code) && val == VAL_PRESS {
             return;
@@ -372,7 +378,7 @@ fn process_keyboard_key(
 
     let disp = st.activity.on_press(code, Instant::now());
     if disp.expired_stale {
-        st.telex.clear();
+        st.telex.lock_stale_syllable();
     }
     if disp.bypass_chord {
         st.telex.clear();

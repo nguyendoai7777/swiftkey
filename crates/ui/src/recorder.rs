@@ -90,7 +90,7 @@ pub fn partial_label(mods: Modifiers, compact: bool) -> Option<String> {
         parts.push(if compact { "⇧" } else { "Shift" });
     }
     if mods.meta {
-        parts.push("Super");
+        parts.push(if compact { "❖" } else { "Super" });
     }
     Some(parts.join("+"))
 }

@@ -150,17 +150,23 @@ impl VirtualKeyboard {
         // Nhả các phím chữ đang kẹt do gõ lướt (rollover) và tạm nhả toàn bộ phím bổ trợ ảo (như `Ctrl` lúc bấm `Ctrl+F1`)
         // để `Backspace` và chuỗi ký tự không bị biến thành `Ctrl+Backspace` hay phím tắt ứng dụng.
         let mut released_any_mod = false;
+        let mut released_chord_mod = false;
         for code in 1..self.virt_down.len() {
             if self.virt_down[code] {
                 let k = code as u16;
                 if is_modifier_code(k) {
                     released_any_mod = true;
+                    if !matches!(k, KEY_LEFTSHIFT | KEY_RIGHTSHIFT) {
+                        released_chord_mod = true;
+                    }
                 }
                 self.virt_down[code] = false;
                 self.write_key_frame(k, 0);
             }
         }
-        if released_any_mod {
+        if released_chord_mod {
+            thread::sleep(Duration::from_micros(2200));
+        } else if released_any_mod {
             thread::sleep(Duration::from_micros(450));
         }
 
@@ -188,6 +194,9 @@ impl VirtualKeyboard {
         }
 
         // Khôi phục lại đúng các phím bổ trợ mà ngón tay người dùng vẫn đang giữ trên bàn phím vật lý.
+        if phys_mods.lctrl || phys_mods.rctrl || phys_mods.lalt || phys_mods.ralt || phys_mods.lmeta || phys_mods.rmeta {
+            thread::sleep(Duration::from_micros(2000));
+        }
         for (code, held) in [
             (29_u16, phys_mods.lctrl),
             (97, phys_mods.rctrl),

@@ -365,14 +365,14 @@ impl KeyActivityGuard {
     }
 
     pub fn on_press(&mut self, code: u16, now: Instant) -> KeyPressDisposition {
+        if is_modifier_key(code) || code == KEY_CAPSLOCK {
+            return KeyPressDisposition { expired_stale: false, bypass_chord: false };
+        }
+
         let expired_stale = self
             .last_press_at
             .is_some_and(|prev| now.saturating_duration_since(prev) >= STALE_BUFFER_TIMEOUT);
         self.last_press_at = Some(now);
-
-        if is_modifier_key(code) || code == KEY_CAPSLOCK {
-            return KeyPressDisposition { expired_stale, bypass_chord: false };
-        }
 
         let idx = usize::from(code);
         let mut other_held = 0usize;
