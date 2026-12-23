@@ -18,6 +18,8 @@ use crate::evdev_keymap::{
     HotkeyMatcher, KEY_CAPSLOCK, KeyActivityGuard, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
     decode_input_event, discover_input_candidates, evdev_to_ascii, is_modifier_key,
 };
+#[cfg(debug_assertions)]
+use crate::evdev_keymap::trace_chord_press;
 use crate::state::DaemonCore;
 use crate::uinput_dev::{
     EV_KEY, KEY_BACKSPACE, VirtualKeyboard, filter_pointer_buttons_only, query_capslock_led,
@@ -78,20 +80,11 @@ impl HotkeyHandle {
             .spawn(move || run_input_thread(init_clone, cmd_rx, wake_read, toggle_tx))
             .expect("spawn swiftkey-input thread");
 
-        Self {
-            cmd_tx,
-            wake_write,
-            last_sent: init,
-            join_handle: Some(handle),
-        }
+        Self { cmd_tx, wake_write, last_sent: init, join_handle: Some(handle) }
     }
 
     pub fn sync_from_core(&mut self, core: &DaemonCore, rescan_devices: bool) {
-        let next_epoch = if rescan_devices {
-            self.last_sent.epoch.wrapping_add(1)
-        } else {
-            self.last_sent.epoch
-        };
+        let next_epoch = self.last_sent.epoch.wrapping_add(u64::from(rescan_devices));
         let next = snapshot_config(core, next_epoch);
         if next != self.last_sent {
             self.last_sent = next.clone();
@@ -322,10 +315,7 @@ fn process_keyboard_key(
         st.capslock = !st.capslock;
     }
 
-    let triggered = st
-        .matcher
-        .feed(code, val, st.cfg.target_hotkey, st.cfg.suspended);
-    if triggered {
+    if st.matcher.feed(code, val, st.cfg.target_hotkey, st.cfg.suspended) {
         st.cfg.effective_vi = !st.cfg.effective_vi;
         st.telex.lock_stale_syllable();
         let _ = toggle_tx.send(());
@@ -348,18 +338,20 @@ fn process_keyboard_key(
     let Some(vk) = st.virtual_kb.as_mut() else { return };
 
     if snippet_triggered {
-        if let Some((backspaces, text)) = st.telex.try_expand_snippet(&st.cfg.snippets) {
-            vk.emit_telex_transform(
-                backspaces,
-                &text,
-                st.matcher.phys_mods(),
-                st.capslock,
-                st.cfg.shift_backspace,
-            );
+        #[cfg(debug_assertions)]
+        let pre_lens = st.telex.debug_lengths();
+        let expanded = st.telex.try_expand_snippet(&st.cfg.snippets);
+        #[cfg(debug_assertions)]
+        trace_chord_press(code, st.matcher.current_mods(), true, expanded.as_ref().map(|(b, _)| *b), pre_lens);
+        if let Some((bs, text)) = expanded {
+            vk.emit_telex_transform(bs, &text, st.matcher.phys_mods(), st.capslock, st.cfg.shift_backspace);
         }
         if !is_modifier_key(code) && val == VAL_PRESS {
             return;
         }
+    } else if val == VAL_PRESS {
+        #[cfg(debug_assertions)]
+        trace_chord_press(code, st.matcher.current_mods(), false, None, st.telex.debug_lengths());
     }
 
     if val == VAL_RELEASE {
@@ -379,10 +371,13 @@ fn process_keyboard_key(
         vk.forward_key(code, VAL_REPEAT);
         return;
     }
-    if val != VAL_PRESS {
-        return;
+    if val == VAL_PRESS {
+        handle_telex_press(st, code);
     }
+}
 
+fn handle_telex_press(st: &mut EngineLoopState, code: u16) {
+    let Some(vk) = st.virtual_kb.as_mut() else { return };
     let disp = st.activity.on_press(code, Instant::now());
     if disp.expired_stale {
         st.telex.lock_stale_syllable();
@@ -397,6 +392,7 @@ fn process_keyboard_key(
     if st.cfg.suspended || mods.ctrl || mods.alt || mods.meta {
         if (mods.ctrl || mods.alt || mods.meta) && !is_modifier_key(code) {
             st.telex.clear();
+            vk.ensure_phys_mods(st.matcher.phys_mods());
         }
         vk.forward_key(code, VAL_PRESS);
         return;
@@ -406,10 +402,9 @@ fn process_keyboard_key(
         if code == KEY_BACKSPACE {
             st.telex.on_backspace();
         } else if !is_modifier_key(code) && code != KEY_CAPSLOCK {
-            if let Some(ch) = evdev_to_ascii(code, mods.shift, st.capslock) {
-                st.telex.feed_raw_char(ch);
-            } else {
-                st.telex.clear();
+            match evdev_to_ascii(code, mods.shift, st.capslock) {
+                Some(ch) => st.telex.feed_raw_char(ch),
+                None => st.telex.clear(),
             }
         }
         vk.forward_key(code, VAL_PRESS);
@@ -462,19 +457,13 @@ fn sync_devices(st: &mut EngineLoopState) {
             if query_capslock_led(&file) {
                 st.capslock = true;
             }
-            if st.virtual_kb.is_some() {
-                if wait_idle_and_grab(&file).is_ok() {
-                    st.devices
-                        .push(OpenedDevice { node, file, kind: DeviceKind::Keyboard { grabbed: true } });
-                }
-            } else {
-                st.devices
-                    .push(OpenedDevice { node, file, kind: DeviceKind::Keyboard { grabbed: false } });
+            let grabbed = st.virtual_kb.is_some() && wait_idle_and_grab(&file).is_ok();
+            if st.virtual_kb.is_none() || grabbed {
+                st.devices.push(OpenedDevice { node, file, kind: DeviceKind::Keyboard { grabbed } });
             }
         } else {
             filter_pointer_buttons_only(&file);
-            st.devices
-                .push(OpenedDevice { node, file, kind: DeviceKind::Pointer });
+            st.devices.push(OpenedDevice { node, file, kind: DeviceKind::Pointer });
         }
     }
 }

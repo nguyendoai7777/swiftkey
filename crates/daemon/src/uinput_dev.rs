@@ -165,23 +165,32 @@ impl VirtualKeyboard {
             }
         }
         if released_chord_mod {
-            thread::sleep(Duration::from_micros(2200));
+            // Chờ đủ nhịp để `mutter` + Wayland IPC + trình dựng Electron/Chromium hạ cờ `Ctrl` hoàn toàn
+            // trước khi phát `Backspace` / `Shift+Backspace` (nếu còn kẹt `Ctrl`, `Ctrl+Shift+Backspace` sẽ bị nuốt).
+            thread::sleep(Duration::from_micros(8000));
         } else if released_any_mod {
             thread::sleep(Duration::from_micros(450));
         }
 
+        let mut queued_events = 0usize;
         if backspaces > 0 {
             if shift_backspace {
                 self.write_key_frame(KEY_LEFTSHIFT, 1);
-                thread::sleep(Duration::from_micros(450));
+                queued_events += 2;
+                thread::sleep(Duration::from_micros(650));
                 for _ in 0..backspaces {
                     self.tap_raw_key(KEY_BACKSPACE);
+                    queued_events += 4;
+                    Self::pace_evdev_ring(&mut queued_events);
                 }
                 self.write_key_frame(KEY_LEFTSHIFT, 0);
+                queued_events += 2;
                 thread::sleep(Duration::from_micros(1200));
             } else {
                 for _ in 0..backspaces {
                     self.tap_raw_key(KEY_BACKSPACE);
+                    queued_events += 4;
+                    Self::pace_evdev_ring(&mut queued_events);
                 }
                 thread::sleep(Duration::from_micros(900));
             }
@@ -189,14 +198,27 @@ impl VirtualKeyboard {
 
         for ch in text.chars() {
             if let Some(stroke) = lookup_char_stroke(ch) {
-                self.emit_xkb_stroke(stroke, capslock);
+                queued_events += self.emit_xkb_stroke(stroke, capslock);
+                Self::pace_evdev_ring(&mut queued_events);
             }
         }
 
-        // Khôi phục lại đúng các phím bổ trợ mà ngón tay người dùng vẫn đang giữ trên bàn phím vật lý.
-        if phys_mods.lctrl || phys_mods.rctrl || phys_mods.lalt || phys_mods.ralt || phys_mods.lmeta || phys_mods.rmeta {
-            thread::sleep(Duration::from_micros(2000));
+        // Chỉ khôi phục `Shift` nếu người dùng đang giữ `Shift` gõ chữ HOA; không tự nhấn đè lại `Ctrl`/`Alt`/`Meta`
+        // ngay sát đuôi cụm từ vừa bung (nếu họ giữ tiếp `Ctrl` để bấm tổ hợp khác, `ensure_phys_mods` sẽ bật lại).
+        for (code, held) in [
+            (KEY_LEFTSHIFT, phys_mods.lshift),
+            (KEY_RIGHTSHIFT, phys_mods.rshift),
+        ] {
+            if held {
+                self.virt_down[usize::from(code)] = true;
+                self.write_key_frame(code, 1);
+            }
         }
+    }
+
+    /// Đảm bảo các phím bổ trợ vật lý đang giữ được đồng bộ xuống bàn phím ảo trước khi chuyển tiếp tổ hợp phím mới.
+    pub fn ensure_phys_mods(&mut self, phys_mods: HeldPhysMods) {
+        let mut restored = false;
         for (code, held) in [
             (29_u16, phys_mods.lctrl),
             (97, phys_mods.rctrl),
@@ -207,10 +229,24 @@ impl VirtualKeyboard {
             (125, phys_mods.lmeta),
             (126, phys_mods.rmeta),
         ] {
-            if held {
-                self.virt_down[usize::from(code)] = true;
+            let idx = usize::from(code);
+            if held && !self.virt_down[idx] {
+                self.virt_down[idx] = true;
                 self.write_key_frame(code, 1);
+                restored = true;
             }
+        }
+        if restored {
+            thread::sleep(Duration::from_micros(1200));
+        }
+    }
+
+    /// Ngăn tràn vòng đệm nhân `evdev` (`EVDEV_MIN_BUFFER_SIZE = 64` sự kiện cho thiết bị `uinput`):
+    /// nếu vượt 64 sự kiện chưa kịp xả sẽ sinh `SYN_DROPPED` xoá trắng toàn bộ câu gõ tắt.
+    fn pace_evdev_ring(queued_events: &mut usize) {
+        if *queued_events >= 32 {
+            thread::sleep(Duration::from_micros(3500));
+            *queued_events = 0;
         }
     }
 
@@ -230,20 +266,24 @@ impl VirtualKeyboard {
         thread::sleep(Duration::from_micros(650));
     }
 
-    fn emit_xkb_stroke(&mut self, stroke: XkbKeyStroke, capslock: bool) {
+    fn emit_xkb_stroke(&mut self, stroke: XkbKeyStroke, capslock: bool) -> usize {
         let need_shift = if stroke.alphabetic_type {
             stroke.shift ^ capslock
         } else {
             stroke.shift
         };
+        let mut events = 4usize;
         if stroke.level3 {
             self.write_key_frame(EVDEV_KEY_F19_LVL3, 1);
+            events += 4;
         }
         if stroke.level5 {
             self.write_key_frame(EVDEV_KEY_F24_LVL5, 1);
+            events += 4;
         }
         if need_shift {
             self.write_key_frame(KEY_LEFTSHIFT, 1);
+            events += 4;
         }
         if stroke.level3 || stroke.level5 || need_shift {
             thread::sleep(Duration::from_micros(450));
@@ -263,6 +303,7 @@ impl VirtualKeyboard {
             self.write_key_frame(EVDEV_KEY_F19_LVL3, 0);
         }
         thread::sleep(Duration::from_micros(650));
+        events
     }
 
     fn write_key_frame(&mut self, code: u16, value: i32) {

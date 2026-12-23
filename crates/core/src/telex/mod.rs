@@ -47,6 +47,10 @@ impl TelexEngine {
         self.displayed.is_empty() && !self.url_bypass
     }
 
+    pub fn debug_lengths(&self) -> (usize, usize) {
+        (self.displayed.len(), self.line_tail.len())
+    }
+
     /// Xoá sạch toàn bộ trạng thái âm tiết và đuôi dòng (khi nhấn `Enter`, `Tab`, phím điều hướng, click chuột hoặc đổi cửa sổ).
     pub fn clear(&mut self) {
         self.clear_syllable();

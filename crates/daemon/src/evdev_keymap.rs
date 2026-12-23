@@ -416,6 +416,44 @@ pub fn decode_input_event(chunk: &[u8]) -> (u16, u16, i32) {
     (ty, code, val)
 }
 
+/// Ghi vết chẩn đoán tổ hợp phím / phím chức năng ở bản debug dev (`$SWIFTKEY_DATA_DIR/hotkey-trace.log`),
+/// tuyệt đối không ghi nội dung chữ gõ của người dùng.
+#[cfg(debug_assertions)]
+pub fn trace_chord_press(
+    code: u16,
+    mods: Modifiers,
+    snippet_triggered: bool,
+    expanded_bs: Option<u8>,
+    lengths: (usize, usize),
+) {
+    use std::io::Write;
+    let is_fn_key = matches!(code, 59..=68 | 87 | 88 | 183..=194);
+    if !(mods.ctrl || mods.alt || mods.meta || is_fn_key) || is_modifier_key(code) {
+        return;
+    }
+    let Some(dir) = std::env::var_os("SWIFTKEY_DATA_DIR").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let dir_path = PathBuf::from(dir);
+    let _ = fs::create_dir_all(&dir_path);
+    let file_path = dir_path.join("hotkey-trace.log");
+    let truncate = fs::metadata(&file_path).is_ok_and(|m| m.len() > 16_384);
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(truncate)
+        .append(!truncate)
+        .open(file_path)
+    {
+        let key_dbg = evdev_code_to_key(code);
+        let _ = writeln!(
+            f,
+            "code={code} key={key_dbg:?} ctrl={} alt={} shift={} meta={} snip_trig={snippet_triggered} bs={expanded_bs:?} disp_len={} tail_len={}",
+            mods.ctrl, mods.alt, mods.shift, mods.meta, lengths.0, lengths.1
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
