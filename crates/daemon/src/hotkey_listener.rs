@@ -368,7 +368,14 @@ fn process_keyboard_key(
         return;
     }
     if val == VAL_REPEAT {
-        st.telex.clear();
+        if is_modifier_key(code) || code == KEY_CAPSLOCK {
+            return;
+        }
+        if code == KEY_BACKSPACE {
+            st.telex.on_backspace();
+        } else {
+            st.telex.clear();
+        }
         vk.forward_key(code, VAL_REPEAT);
         return;
     }
