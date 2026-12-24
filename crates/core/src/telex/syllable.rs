@@ -2,6 +2,7 @@
 
 use crate::config::TelexConfig;
 
+use super::undo::{strip_marks, unstroke};
 use super::tables::{BaseVowel, Tone, compose_vowel, decompose_vowel, is_vietnamese_d};
 
 #[derive(Debug, Clone)]
@@ -24,7 +25,8 @@ pub(crate) struct ParsedSyllable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StepOutcome {
     Transformed(Vec<char>),
-    UndoToRaw,
+    /// Gõ lặp phím điều khiển: từ sau khi gỡ biến đổi, chưa gồm phím vừa gõ.
+    Undo(Vec<char>),
     NotApplicable,
 }
 
@@ -279,7 +281,8 @@ pub(crate) fn try_apply_telex(
             return StepOutcome::NotApplicable;
         }
         if syl.tone == new_tone {
-            return StepOutcome::UndoToRaw;
+            let plain = render_with_repositioned_tone(displayed, &syl, Tone::None, cfg.modern_tone);
+            return StepOutcome::Undo(plain);
         }
         syl.tone = new_tone;
         if cfg.auto_restore_english && !is_plausible_vietnamese(&syl, cfg.allow_jz_onset) {
@@ -324,7 +327,7 @@ fn try_stroke_d(displayed: &[char], free_stroke: bool) -> Option<StepOutcome> {
     }
     // Đang có `đ`/`Đ` ở đầu từ ⇒ gõ lặp `d` khi vừa gõ `đ` (hoặc `free_stroke`) sẽ hoàn tác về chữ gốc.
     if is_vietnamese_d(displayed[0]).is_some() && (displayed.len() == 1 || free_stroke) {
-        return Some(StepOutcome::UndoToRaw);
+        return Some(StepOutcome::Undo(unstroke(displayed)));
     }
     if displayed[0].eq_ignore_ascii_case(&'d') && (displayed.len() == 1 || free_stroke) {
         if displayed.len() > 1 {
@@ -357,7 +360,8 @@ fn try_circumflex(
     };
     // Đã có nguyên âm đội mũ cùng loại trong vần ⇒ gõ lặp lần nữa sẽ hoàn tác về chữ thô (`aaa` → `aa`, `ooo` → `oo`).
     if syl.vowels.iter().any(|v| v.base == roofed) {
-        return Some(StepOutcome::UndoToRaw);
+        let plain = strip_marks(displayed, syl, cfg.modern_tone, |v| v == roofed);
+        return Some(StepOutcome::Undo(plain));
     }
 
     // Cho phép đổi trực tiếp `ươ` → `uô` khi bấm `o` (vd lỡ gõ `mươn` bấm `o` sang `muôn`).
@@ -452,12 +456,9 @@ fn try_horn_breve(
     }
 
     // 2. Nếu vần đã mang sẵn `ă` / `ơ` / `ư` (kể cả `cưa` từ `cuaw` hay `tươ` từ `tuow`) ⇒ bấm `w` lần nữa sẽ hoàn tác chữ gốc.
-    if syl
-        .vowels
-        .iter()
-        .any(|v| matches!(v.base, BaseVowel::Aw | BaseVowel::Ow | BaseVowel::Uw))
-    {
-        return Some(StepOutcome::UndoToRaw);
+    let horned = |v| matches!(v, BaseVowel::Aw | BaseVowel::Ow | BaseVowel::Uw);
+    if syl.vowels.iter().any(|v| horned(v.base)) {
+        return Some(StepOutcome::Undo(strip_marks(displayed, syl, cfg.modern_tone, horned)));
     }
 
     // 3. Thử lần lượt từng nguyên âm từ phải sang trái: ưu tiên vị trí tạo ra vần tiếng Việt hợp lệ

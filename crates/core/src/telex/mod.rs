@@ -4,6 +4,7 @@
 pub(crate) mod english_guard;
 pub mod syllable;
 pub mod tables;
+mod undo;
 
 use crate::config::{SnippetEntry, TelexConfig};
 
@@ -108,14 +109,30 @@ impl TelexEngine {
 
         self.displayed.pop();
         if self.displayed.is_empty() {
-            self.raw_keys.clear();
-            self.locked_raw = false;
+            self.recall_word();
         } else {
             self.raw_keys = reconstruct_raw_keys(&self.displayed);
             if self.locked_raw && can_reactivate_telex(&self.displayed, self.jz_onset) {
                 self.locked_raw = false;
             }
         }
+    }
+
+    /// Con trỏ vừa lùi về sát một từ đã gõ (qua dấu cách, dấu phẩy) ⇒ nhận lại từ đó để còn bỏ dấu / mũ / râu.
+    fn recall_word(&mut self) {
+        let letters = self.line_tail.iter().rev().take_while(|c| is_word_letter(**c)).count();
+        let (before, word) = self.line_tail.split_at(self.line_tail.len() - letters);
+        // Đuôi URL, đường dẫn, mã (`a.b`, `x/y`, `h2o`, `a_b`) thì để nguyên.
+        let glued = before.last().is_some_and(|c| c.is_ascii_digit() || matches!(c, '_' | '-'))
+            || before
+                .iter()
+                .rev()
+                .take_while(|c| !c.is_whitespace())
+                .any(|c| matches!(c, '/' | '\\' | ':' | '@' | '.'));
+        self.displayed = if glued { Vec::new() } else { word.to_vec() };
+        self.raw_keys = reconstruct_raw_keys(&self.displayed);
+        self.locked_raw =
+            !self.displayed.is_empty() && !can_reactivate_telex(&self.displayed, self.jz_onset);
     }
 
     /// Ghi nhận ký tự thô khi đang ở chế độ `EN` để tổ hợp phím gõ tắt (`Ctrl+F1`) vẫn bung được cụm từ.
@@ -229,11 +246,12 @@ impl TelexEngine {
                 self.raw_keys.push(ch);
                 return self.commit_diff(next_chars);
             }
-            StepOutcome::UndoToRaw => {
+            StepOutcome::Undo(mut plain) => {
                 // Phím lặp (vd `o` thứ 3 trong `ooo` → `oo`, `s` thứ 2 trong `ass` → `as`) huỷ biến đổi trước đó.
                 self.locked_raw = true;
-                let restored = self.raw_keys.clone();
-                return self.commit_diff(restored);
+                plain.push(ch);
+                self.raw_keys.push(ch);
+                return self.commit_diff(plain);
             }
             StepOutcome::NotApplicable => {
                 self.raw_keys.push(ch);
@@ -327,6 +345,10 @@ fn match_snippet_trigger(
                 })
         })
         .map(|s| s.replacement.clone())
+}
+
+fn is_word_letter(ch: char) -> bool {
+    ch.is_ascii_alphabetic() || decompose_vowel(ch).is_some() || is_vietnamese_d(ch).is_some()
 }
 
 fn has_vietnamese_transform(chars: &[char]) -> bool {
@@ -566,6 +588,31 @@ mod tests {
 
         let off = TelexConfig { allow_jz_onset: false, ..TelexConfig::default() };
         assert_eq!(type_seq("zowif jif zoo just", &off), "zowif jif zoo just");
+    }
+
+    #[test]
+    fn an_extra_keystroke_stays_fixable_with_backspace() {
+        let cfg = TelexConfig::default();
+        // Gõ thừa phím dấu / râu / mũ chỉ gỡ đúng thứ đó, xoá ký tự thừa rồi bỏ lại được.
+        assert_eq!(type_seq("vuwaff", &cfg), "vưaf");
+        assert_eq!(type_seq("vuwaff\x08f", &cfg), "vừa");
+        assert_eq!(type_seq("vuwafw", &cfg), "vùaw");
+        assert_eq!(type_seq("vuwafw\x08\x08\x08uwaf", &cfg), "vừa");
+        assert_eq!(type_seq("vieetjj\x08s", &cfg), "viết");
+        assert_eq!(type_seq("dduwocw\x08j", &cfg), "đuọc");
+        assert_eq!(type_seq("aww uww ddd", &cfg), "aw uw dd");
+    }
+
+    #[test]
+    fn backspacing_into_an_earlier_word_allows_marks_again() {
+        let cfg = TelexConfig::default();
+        assert_eq!(type_seq("vuwa \x08f", &cfg), "vừa");
+        assert_eq!(type_seq("vuwa, ma\x08\x08\x08\x08f", &cfg), "vừa");
+        assert_eq!(type_seq("toi \x08o", &cfg), "tôi");
+        // Đuôi URL / mã và từ tiếng Anh không nhận lại.
+        assert_eq!(type_seq("a.vn \x08s", &cfg), "a.vns");
+        assert_eq!(type_seq("h2o \x08o", &cfg), "h2oo");
+        assert_eq!(type_seq("text \x08s", &cfg), "texts");
     }
 
     #[test]
