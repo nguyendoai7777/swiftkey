@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Swiftkey
+Comment=Bộ gõ tiếng Việt Telex
+Comment[en]=Vietnamese Telex input method
+Exec=swiftkey --replace
+Icon=swiftkey
+Terminal=false
+Categories=Utility;
+Keywords=telex;vietnamese;tiếng Việt;
+StartupWMClass=swiftkey

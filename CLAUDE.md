@@ -29,6 +29,10 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 - Gõ thử thật: `cargo build -p swiftkey-daemon --example type_probe`, chạy `swiftkey --autostart` với `SWIFTKEY_ACCEPT_INJECTED=1` (chỉ bản debug đọc) rồi `type_probe [x y]`; `type_probe [x y] game` thử kiểu trong trận (chép exe thành `TFTClient-Win64-Shipping.exe` để daemon nhận là game); thêm `fast` để gõ dồn. Mỗi ca cũng đếm phím chữ tới nơi. Đang có bản dev chạy thì chạy daemon thử riêng: đặt `SWIFTKEY_SOCKET` (pipe khác), `APPDATA`, `LOCALAPPDATA` về thư mục tạm.
 - Sửa mã có `cfg` từ Windows: kiểm Linux bằng `cargo clippy --target x86_64-unknown-linux-gnu -p swiftkey-core -p swiftkey-daemon --all-targets -- -D warnings` (không gồm UI).
 
+## Bản cài Linux (`packaging/linux/`)
+
+`build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Version gói là `<version>+<số commit>` để bản build mới hơn luôn cài đè được. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
+
 ## Luật riêng
 
 - Mọi định danh tiếng Anh; chữ hiển thị qua `i18n/{vi,en}.toml` (có test đối chiếu đủ khoá hai bên), viết hoa chữ cái đầu (D-13), không thêm `...` / `…` trên nhãn nút.
@@ -44,7 +48,7 @@ bash swiftkey/start.sh              # bản debug: build swiftkey + swiftkey-ui,
 bash swiftkey/start.sh daemon       # chỉ chạy daemon khay ở chế độ dev
 bash swiftkey/start.sh settings     # mở thẳng cửa sổ swiftkey-ui (tự chạy độc lập được nếu chưa bật daemon)
 bash start.sh swiftkey              # gọi từ gốc workspace
-bash swiftkey/build.sh              # build bản phát hành vào ../release/swiftkey/
+bash swiftkey/build.sh              # build bản cài .deb vào ../release/swiftkey/
 ```
 
 Kiểm xanh:

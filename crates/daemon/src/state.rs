@@ -34,6 +34,10 @@ impl DaemonCore {
         let config = config::load(&cfg_path).unwrap_or_default();
         let i18n = I18n::new(config.language);
         let game_desktop_ids = app_list::scan_game_desktop_ids();
+        // Mục tự khởi động ghi đường dẫn exe: cài bản mới ở chỗ khác thì ghi lại. Bản dev không đụng.
+        if config.autostart && !cfg!(debug_assertions) {
+            sync_autostart(true);
+        }
         Self {
             config,
             i18n,
