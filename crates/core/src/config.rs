@@ -103,7 +103,6 @@ pub struct Config {
     pub snippets_enabled: bool,
     pub snippet_hotkey: HotkeyBinding,
     pub snippets: Vec<SnippetEntry>,
-    pub smart_context: bool,
     pub excluded_apps: Vec<ExcludedApp>,
 }
 
@@ -120,7 +119,6 @@ impl Default for Config {
             snippets_enabled: true,
             snippet_hotkey: HotkeyBinding::default_snippet(),
             snippets: Vec::new(),
-            smart_context: true,
             excluded_apps: Vec::new(),
         }
     }
@@ -225,8 +223,7 @@ impl Config {
                 });
             }
         }
-        if self.smart_context
-            && let Some(name) = context_guard::detect_game_window(focus, game_desktop_ids)
+        if let Some(name) = context_guard::detect_game_window(focus, game_desktop_ids)
         {
             return Some(ExclusionMatch::Game { name });
         }
@@ -410,7 +407,7 @@ impl RuntimeMode {
         if self.manual_override == Some(true) {
             return true;
         }
-        !context_guard::should_suspend_telex_in_widget(config, self.focus.as_ref())
+        !context_guard::should_suspend_telex_in_widget(self.focus.as_ref())
     }
 
     pub fn is_in_game(&self) -> bool {

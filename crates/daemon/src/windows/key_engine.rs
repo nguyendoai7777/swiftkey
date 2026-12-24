@@ -1,5 +1,7 @@
 //! Xử lý từng phím trên Windows, thuần logic (không gọi Win32): phím tắt, gõ tắt, Telex. Cùng thứ tự luật với
-//! `hotkey_listener::process_keyboard_key` của Linux; khác ở chỗ phím không đổi thì để Windows tự chuyển tiếp.
+//! `hotkey_listener::process_keyboard_key` của Linux; khác ở chỗ KHÔNG BAO GIỜ giữ lại phím gõ chữ: phím luôn tới ứng dụng,
+//! Telex sửa chữ sau đó (xoá lùi + gõ lại). Nhờ vậy không game / app nào mất phím, không cần biết nó là gì. Chỉ phím tắt
+//! của chính Swiftkey mới bị nuốt.
 
 use std::time::{Duration, Instant};
 
@@ -33,10 +35,9 @@ pub struct Replacement {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct KeyOutcome {
-    /// Nuốt phím vật lý, không cho tới ứng dụng.
+    /// Nuốt phím vật lý, không cho tới ứng dụng. Chỉ phím tắt của Swiftkey, không bao giờ phím gõ chữ.
     pub swallow: bool,
     pub toggled: bool,
-    from_hotkey: bool,
     /// `swallow` = false ⇒ phím gốc vẫn tới ứng dụng, chỉ được phát chuỗi này SAU khi nó tới.
     pub replacement: Option<Replacement>,
 }
@@ -46,12 +47,9 @@ impl KeyOutcome {
         Self { swallow: true, ..Self::default() }
     }
 
+    /// Phím gốc đi tiếp, chuỗi thay thế phát sau khi nó tới.
     fn replace(backspaces: u8, text: String) -> Self {
-        Self {
-            swallow: true,
-            replacement: Some(Replacement { backspaces, text }),
-            ..Self::default()
-        }
+        Self { replacement: Some(Replacement { backspaces, text }), ..Self::default() }
     }
 }
 
@@ -149,14 +147,9 @@ impl KeyEngine {
         }
 
         let mut outcome = self.on_press(key);
-        if self.cfg.in_game && outcome.swallow {
+        // Trong trận cả phím tắt cũng tới game.
+        if self.cfg.in_game {
             outcome.swallow = false;
-            // Ký tự của phím gốc đã hiện trong khung chat ⇒ xoá thêm một. Phím tắt thì không sinh ký tự.
-            if let Some(rep) = outcome.replacement.as_mut()
-                && !outcome.from_hotkey
-            {
-                rep.backspaces = rep.backspaces.saturating_add(1);
-            }
         }
         self.swallowed[slot] = outcome.swallow;
         outcome
@@ -190,7 +183,7 @@ impl KeyEngine {
         if snippet {
             return match self.telex.try_expand_snippet(&self.cfg.snippets) {
                 Some((backspaces, text)) => {
-                    KeyOutcome { from_hotkey: true, ..KeyOutcome::replace(backspaces, text) }
+                    KeyOutcome { swallow: true, ..KeyOutcome::replace(backspaces, text) }
                 }
                 None => KeyOutcome::swallowed(),
             };
@@ -231,7 +224,10 @@ impl KeyEngine {
         }
         match self.telex.feed_char(ch, &self.cfg.telex) {
             TelexOutput::PassThrough => KeyOutcome::default(),
-            TelexOutput::Transform { backspaces, text } => KeyOutcome::replace(backspaces, text),
+            // Ký tự của phím gốc đã tới ứng dụng ⇒ xoá thêm một.
+            TelexOutput::Transform { backspaces, text } => {
+                KeyOutcome::replace(backspaces.saturating_add(1), text)
+            }
         }
     }
 }
@@ -320,6 +316,16 @@ mod tests {
         assert_eq!(b.screen, "tiếng việt nhanh");
     }
 
+    /// Mọi app, không cần nhận ra game: gõ kiểu gì thì mỗi phím vẫn tới nơi.
+    #[test]
+    fn typing_keys_reach_every_app_even_when_telex_rewrites_them() {
+        let mut b = Bench::new(true);
+        let keys = "dd aws eer oof uw qwerdf";
+        b.text(keys);
+        assert_eq!(b.reached_app, keys.len());
+        assert_ne!(b.screen, keys, "Telex still applies");
+    }
+
     #[test]
     fn english_mode_leaves_keys_alone() {
         let mut b = Bench::new(false);
@@ -366,7 +372,7 @@ mod tests {
     fn held_key_repeats_without_undoing_the_tone() {
         let mut b = Bench::new(true);
         b.text("a");
-        assert!(b.key(31, true).swallow);
+        assert!(!b.key(31, true).swallow);
         assert_eq!(b.screen, "á");
         let repeated = b.key(31, true);
         assert!(!repeated.swallow && repeated.replacement.is_none());

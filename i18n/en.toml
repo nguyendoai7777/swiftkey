@@ -39,10 +39,6 @@ auto_restore_english_desc = "Restore raw characters when vowel or consonant clus
 bypass_urls = "Bypass Telex on URLs & file paths"
 bypass_urls_desc = "Keep strings containing /, :, @, .com intact so Enter selects suggestions immediately"
 allow_jz_onset = "Allow free tone placement for J, Z"
-smart_context = "Auto-bypass Telex in games & outside text inputs"
-smart_context_desc = "Prevent swallowed hotkeys in games (LoL, TFT, Steam) and non-text surfaces without per-app rules"
-game_keys = "Never swallow keys in games"
-game_keys_desc = "LoL, TFT, AoE: skill keys always reach the game, Vietnamese still works in chat (opened with Enter)"
 
 ui_card_title = "Appearance & system"
 ui_card_desc = "Closing the settings window completely exits the UI process to free RAM."

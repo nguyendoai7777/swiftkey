@@ -32,6 +32,11 @@ mod probe {
     };
 
     const KEY_GAP: Duration = Duration::from_millis(30);
+    /// `type_probe fast`: gõ dồn, nhanh hơn độ trễ phát chuỗi thay thế của daemon.
+    fn key_gap() -> Duration {
+        if std::env::args().any(|a| a == "fast") { Duration::from_millis(2) } else { KEY_GAP }
+    }
+
     const CASES: [(&str, &str); 4] = [
         ("tieengs vieetj", "tiếng việt"),
         ("dduwowngf", "đường"),
@@ -57,7 +62,7 @@ mod probe {
             return failed;
         }
         for (keys, want) in CASES {
-            failed += check(hwnd, keys, want, || type_text(hwnd, keys));
+            failed += check_delivery(hwnd, keys, want, || type_text(hwnd, keys));
         }
         // Ctrl+Shift sang EN rồi về lại VI.
         failed += check(hwnd, "Ctrl+Shift as", "as", || chord(hwnd) && type_text(hwnd, "as"));
@@ -71,16 +76,21 @@ mod probe {
     fn run_as_game(hwnd: HWND) -> i32 {
         let mut failed = check(hwnd, "skills", "ddereefasaw", || type_text(hwnd, "ddereefasaw"));
         for (keys, want) in CASES {
-            LETTERS_SEEN.set(0);
-            failed += check(hwnd, keys, want, || {
+            failed += check_delivery(hwnd, keys, want, || {
                 send(hwnd, VK_RETURN, false) && send(hwnd, VK_RETURN, true) && type_text(hwnd, keys)
             });
-            let sent = keys.bytes().filter(u8::is_ascii_alphabetic).count();
-            let seen = LETTERS_SEEN.get();
-            println!("     keys delivered {seen}/{sent}");
-            failed += i32::from(seen != sent);
         }
         failed
+    }
+
+    /// Như `check`, thêm điều kiện: mọi phím chữ đã bấm đều tới ứng dụng (bộ gõ không giữ lại phím nào).
+    fn check_delivery(hwnd: HWND, keys: &str, want: &str, typed: impl FnOnce() -> bool) -> i32 {
+        LETTERS_SEEN.set(0);
+        let failed = check(hwnd, keys, want, typed);
+        let sent = keys.bytes().filter(u8::is_ascii_alphabetic).count();
+        let seen = LETTERS_SEEN.get();
+        println!("     keys delivered {seen}/{sent}");
+        failed + i32::from(seen != sent)
     }
 
     fn check(hwnd: HWND, label: &str, want: &str, typed: impl FnOnce() -> bool) -> i32 {
@@ -180,7 +190,7 @@ mod probe {
                 },
             };
             let sent = SendInput(1, &raw const input, size_of::<INPUT>() as i32) == 1;
-            pump(KEY_GAP);
+            pump(key_gap());
             sent
         }
     }

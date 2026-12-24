@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::config::{Config, FocusContext, normalize_app_id, strip_desktop_suffix};
+use crate::config::{FocusContext, normalize_app_id, strip_desktop_suffix};
 
 const VSCODE_FAMILY_IDS: &[&str] = &[
     "code",
@@ -165,10 +165,7 @@ pub fn is_riot_login(focus: &FocusContext) -> bool {
 /// Kiểm tra có nên tạm ngắt biến đổi Telex ngay trong cửa sổ hiện tại (mà không đổi biểu tượng `VI` ở khay):
 /// - Đang đứng ở ô mật khẩu / mã PIN (`ContentPurpose.PASSWORD` / `PIN` / `HIDDEN_TEXT`).
 /// - Đang ở ứng dụng Wayland nhưng con trỏ không nằm trong bất kỳ ô nhập văn bản nào (vd xem video, canvas, phím tắt đơn).
-pub fn should_suspend_telex_in_widget(config: &Config, focus: Option<&FocusContext>) -> bool {
-    if !config.smart_context {
-        return false;
-    }
+pub fn should_suspend_telex_in_widget(focus: Option<&FocusContext>) -> bool {
     let Some(f) = focus else {
         return false;
     };
@@ -319,8 +316,6 @@ mod tests {
 
     #[test]
     fn suspends_telex_outside_wayland_text_inputs_and_in_password_fields() {
-        let cfg = Config::default();
-
         let youtube_canvas = FocusContext {
             app_id: "google-chrome.desktop".into(),
             wm_class: "google-chrome".into(),
@@ -329,19 +324,19 @@ mod tests {
             has_text_focus: false,
             ..FocusContext::default()
         };
-        assert!(should_suspend_telex_in_widget(&cfg, Some(&youtube_canvas)));
+        assert!(should_suspend_telex_in_widget(Some(&youtube_canvas)));
 
         let search_input = FocusContext {
             has_text_focus: true,
             ..youtube_canvas.clone()
         };
-        assert!(!should_suspend_telex_in_widget(&cfg, Some(&search_input)));
+        assert!(!should_suspend_telex_in_widget(Some(&search_input)));
 
         let password_box = FocusContext {
             has_text_focus: true,
             is_password: true,
             ..youtube_canvas
         };
-        assert!(should_suspend_telex_in_widget(&cfg, Some(&password_box)));
+        assert!(should_suspend_telex_in_widget(Some(&password_box)));
     }
 }

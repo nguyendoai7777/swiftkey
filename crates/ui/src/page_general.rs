@@ -109,21 +109,6 @@ pub fn render_general_page(
                 this.mutate_config(move |c| c.telex.allow_jz_onset = on, cx);
             }),
             cx,
-        ))
-        .child(setting_switch_row(
-            "sw-smart-context",
-            i18n.t(if cfg!(windows) { "general.game_keys" } else { "general.smart_context" }),
-            Some(i18n.t(if cfg!(windows) {
-                "general.game_keys_desc"
-            } else {
-                "general.smart_context_desc"
-            })),
-            cfg.smart_context,
-            cx.listener(|this, on: &bool, _, cx| {
-                let on = *on;
-                this.mutate_config(move |c| c.smart_context = on, cx);
-            }),
-            cx,
         ));
 
     let lang_ix = match cfg.language {
