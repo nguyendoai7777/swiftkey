@@ -21,7 +21,8 @@ arch="$(dpkg --print-architecture)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-pkg="$work/pkg"
+# dpkg-shlibdeps chỉ chịu exe nằm trong thư mục gói đã có `DEBIAN/` (ở đây là `debian/swiftkey/`).
+pkg="$work/debian/swiftkey"
 share="$pkg/usr/share"
 
 install -Dm755 "$bin/swiftkey" "$pkg/usr/bin/swiftkey"
@@ -44,12 +45,18 @@ else
 fi
 
 # Thư viện link trực tiếp do dpkg-shlibdeps tìm; phần còn lại GPUI nạp lúc chạy (dlopen) và lệnh cấp quyền.
-mkdir -p "$work/debian"
 touch "$work/debian/control"
-linked="$(cd "$work" && dpkg-shlibdeps -O "$pkg/usr/bin/swiftkey" "$pkg/usr/bin/swiftkey-ui" | sed -n 's/^shlibs:Depends=//p')"
+mkdir -p "$pkg/DEBIAN"
+# Cảnh báo "diversions" là của chính libc6 trên Ubuntu usr-merge, không sửa được từ gói này; cảnh báo khác vẫn in.
+if ! (cd "$work" && dpkg-shlibdeps -O debian/swiftkey/usr/bin/swiftkey debian/swiftkey/usr/bin/swiftkey-ui) \
+    >"$work/shlibs" 2>"$work/shlibs.log"; then
+  cat "$work/shlibs.log" >&2
+  exit 1
+fi
+grep -Ev 'diversions involved|diversion by libc6' "$work/shlibs.log" >&2 || true
+linked="$(sed -n 's/^shlibs:Depends=//p' "$work/shlibs")"
 
 chmod -R u=rwX,go=rX "$pkg"
-mkdir -p "$pkg/DEBIAN"
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: swiftkey
 Version: $version
