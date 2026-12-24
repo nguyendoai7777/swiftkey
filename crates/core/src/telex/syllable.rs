@@ -122,12 +122,13 @@ pub(crate) fn parse_syllable(chars: &[char]) -> Option<ParsedSyllable> {
     })
 }
 
-pub(crate) fn is_plausible_vietnamese(syl: &ParsedSyllable) -> bool {
+pub(crate) fn is_plausible_vietnamese(syl: &ParsedSyllable, jz_onset: bool) -> bool {
     let q_prefix = syl.onset == "q"
         && syl.vowels.len() == 1
         && syl.vowels[0].base == BaseVowel::U
         && syl.coda.is_empty();
-    if !q_prefix && !VALID_ONSETS.contains(&syl.onset.as_str()) {
+    let jz_prefix = jz_onset && matches!(syl.onset.as_str(), "j" | "z");
+    if !q_prefix && !jz_prefix && !VALID_ONSETS.contains(&syl.onset.as_str()) {
         return false;
     }
     if !VALID_CODAS.contains(&syl.coda.as_str()) {
@@ -281,7 +282,7 @@ pub(crate) fn try_apply_telex(
             return StepOutcome::UndoToRaw;
         }
         syl.tone = new_tone;
-        if cfg.auto_restore_english && !is_plausible_vietnamese(&syl) {
+        if cfg.auto_restore_english && !is_plausible_vietnamese(&syl, cfg.allow_jz_onset) {
             return StepOutcome::NotApplicable;
         }
         return StepOutcome::Transformed(render_with_repositioned_tone(
@@ -365,7 +366,7 @@ fn try_circumflex(
             if syl.vowels[i].base == BaseVowel::Uw && syl.vowels[i + 1].base == BaseVowel::Ow {
                 syl.vowels[i].base = BaseVowel::U;
                 syl.vowels[i + 1].base = BaseVowel::Oo;
-                if !cfg.auto_restore_english || is_plausible_vietnamese(syl) {
+                if !cfg.auto_restore_english || is_plausible_vietnamese(syl, cfg.allow_jz_onset) {
                     let tone = syl.tone;
                     return Some(StepOutcome::Transformed(render_with_repositioned_tone(
                         displayed,
@@ -394,7 +395,7 @@ fn try_circumflex(
         }
         syl.vowels[idx].base = roofed;
         if is_valid_vowel_cluster(&syl.vowels)
-            && (!cfg.auto_restore_english || is_plausible_vietnamese(syl))
+            && (!cfg.auto_restore_english || is_plausible_vietnamese(syl, cfg.allow_jz_onset))
         {
             let tone = syl.tone;
             return Some(StepOutcome::Transformed(render_with_repositioned_tone(
@@ -436,7 +437,7 @@ fn try_horn_breve(
         {
             syl.vowels[i].base = BaseVowel::Uw;
             syl.vowels[i + 1].base = BaseVowel::Ow;
-            if !cfg.auto_restore_english || is_plausible_vietnamese(syl) {
+            if !cfg.auto_restore_english || is_plausible_vietnamese(syl, cfg.allow_jz_onset) {
                 let tone = syl.tone;
                 return Some(StepOutcome::Transformed(render_with_repositioned_tone(
                     displayed,
@@ -472,7 +473,7 @@ fn try_horn_breve(
         };
         syl.vowels[idx].base = next_base;
         if is_valid_vowel_cluster(&syl.vowels)
-            && (!cfg.auto_restore_english || is_plausible_vietnamese(syl))
+            && (!cfg.auto_restore_english || is_plausible_vietnamese(syl, cfg.allow_jz_onset))
         {
             let tone = syl.tone;
             return Some(StepOutcome::Transformed(render_with_repositioned_tone(

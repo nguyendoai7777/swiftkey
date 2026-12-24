@@ -36,6 +36,8 @@ pub struct TelexEngine {
     /// Token hiện tại là URL / đường dẫn / email (`/`, `:`, `@`, `.com`) ⇒ khoá biến đổi tới khi gặp khoảng trắng hoặc xoá hết phần đuôi URL.
     url_bypass: bool,
     url_tail_len: usize,
+    /// Bản chụp `TelexConfig::allow_jz_onset` của phím gần nhất, cho `on_backspace` (không nhận cấu hình).
+    jz_onset: bool,
 }
 
 impl TelexEngine {
@@ -97,7 +99,7 @@ impl TelexEngine {
             self.url_tail_len = self.url_tail_len.saturating_sub(1);
             if self.url_tail_len == 0 {
                 self.url_bypass = false;
-                if self.locked_raw && can_reactivate_telex(&self.displayed) {
+                if self.locked_raw && can_reactivate_telex(&self.displayed, self.jz_onset) {
                     self.locked_raw = false;
                 }
             }
@@ -110,7 +112,7 @@ impl TelexEngine {
             self.locked_raw = false;
         } else {
             self.raw_keys = reconstruct_raw_keys(&self.displayed);
-            if self.locked_raw && can_reactivate_telex(&self.displayed) {
+            if self.locked_raw && can_reactivate_telex(&self.displayed, self.jz_onset) {
                 self.locked_raw = false;
             }
         }
@@ -168,6 +170,7 @@ impl TelexEngine {
 
     /// Đưa một ký tự vừa gõ vào máy trạng thái Telex.
     pub fn feed_char(&mut self, ch: char, cfg: &TelexConfig) -> TelexOutput {
+        self.jz_onset = cfg.allow_jz_onset;
         if matches!(ch, '\n' | '\r' | '\t') {
             self.clear();
             return TelexOutput::PassThrough;
@@ -253,7 +256,7 @@ impl TelexEngine {
                         syl.vowels[i + 1].base = BaseVowel::Ow;
                     }
                 }
-                if !is_plausible_vietnamese(&syl) {
+                if !is_plausible_vietnamese(&syl, cfg.allow_jz_onset) {
                     if cfg.auto_restore_english && is_plausible_english_word(&self.raw_keys) {
                         self.locked_raw = true;
                         let restored = self.raw_keys.clone();
@@ -333,7 +336,7 @@ fn has_vietnamese_transform(chars: &[char]) -> bool {
     })
 }
 
-fn can_reactivate_telex(chars: &[char]) -> bool {
+fn can_reactivate_telex(chars: &[char], jz_onset: bool) -> bool {
     let Some(syl) = parse_syllable(chars) else {
         return false;
     };
@@ -344,7 +347,7 @@ fn can_reactivate_telex(chars: &[char]) -> bool {
     {
         return false;
     }
-    is_plausible_vietnamese(&syl)
+    is_plausible_vietnamese(&syl, jz_onset)
 }
 
 fn reconstruct_raw_keys(displayed: &[char]) -> Vec<char> {
@@ -549,6 +552,20 @@ mod tests {
             engine.try_expand_snippet(&snippets),
             Some((3, "không bao giờ".to_owned()))
         );
+    }
+
+    #[test]
+    fn jz_onsets_take_tones_and_marks_only_when_enabled() {
+        let on = TelexConfig::default();
+        assert_eq!(type_seq("zowif zuwowjn", &on), "zời zượn");
+        assert_eq!(type_seq("Zowif ZUWOWNJ", &on), "Zời ZƯỢN");
+        assert_eq!(type_seq("zuowjn jif zaa jeex zoos", &on), "zượn jì zâ jễ zố");
+        // Gõ lặp vẫn hoàn tác, xoá lùi về tiền tố hợp lệ thì mở khoá lại.
+        assert_eq!(type_seq("zooo", &on), "zoo");
+        assert_eq!(type_seq("zooo\x08\x08as", &on), "zá");
+
+        let off = TelexConfig { allow_jz_onset: false, ..TelexConfig::default() };
+        assert_eq!(type_seq("zowif jif zoo just", &off), "zowif jif zoo just");
     }
 
     #[test]

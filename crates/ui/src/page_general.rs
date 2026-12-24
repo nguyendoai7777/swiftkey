@@ -100,6 +100,17 @@ pub fn render_general_page(
             cx,
         ))
         .child(setting_switch_row(
+            "sw-jz-onset",
+            i18n.t("general.allow_jz_onset"),
+            Some(i18n.t("general.allow_jz_onset_desc")),
+            cfg.telex.allow_jz_onset,
+            cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.mutate_config(move |c| c.telex.allow_jz_onset = on, cx);
+            }),
+            cx,
+        ))
+        .child(setting_switch_row(
             "sw-smart-context",
             i18n.t(if cfg!(windows) { "general.game_keys" } else { "general.smart_context" }),
             Some(i18n.t(if cfg!(windows) {

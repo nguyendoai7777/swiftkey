@@ -34,6 +34,8 @@ pub struct TelexConfig {
     pub free_tone: bool,
     pub auto_restore_english: bool,
     pub bypass_urls: bool,
+    /// Nhận `j` / `z` làm phụ âm đầu để bỏ dấu và mũ được (`zời`, `zượn`, `jì`).
+    pub allow_jz_onset: bool,
 }
 
 impl Default for TelexConfig {
@@ -43,6 +45,7 @@ impl Default for TelexConfig {
             free_tone: true,
             auto_restore_english: true,
             bypass_urls: true,
+            allow_jz_onset: true,
         }
     }
 }
