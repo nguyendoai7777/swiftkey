@@ -38,6 +38,8 @@ auto_restore_english = "Auto-restore English words"
 auto_restore_english_desc = "Restore raw characters when vowel or consonant cluster is non-Vietnamese"
 bypass_urls = "Bypass Telex on URLs & file paths"
 bypass_urls_desc = "Keep strings containing /, :, @, .com intact so Enter selects suggestions immediately"
+remote_input = "Type Vietnamese over remote control"
+remote_input_desc = "Also convert keys sent by TeamViewer or AnyDesk. While on, text typed by auto-fill tools and macros is converted too"
 allow_jz_onset = "Allow free tone placement for J, Z"
 
 ui_card_title = "Appearance & system"

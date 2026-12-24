@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, VK_CAPITAL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    GetAsyncKeyState, GetKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_CAPITAL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
     VK_PACKET, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -216,6 +216,20 @@ fn report_focus(hwnd: HWND) {
     }
 }
 
+/// `(mã phím, ký tự Unicode gửi thẳng)`. Phần mềm remote có thể gửi ký tự thay vì phím, hoặc phím thiếu mã quét.
+fn read_key(key: &KBDLLHOOKSTRUCT) -> (u16, Option<char>) {
+    if key.vkCode == u32::from(VK_PACKET) {
+        return (0, char::from_u32(key.scanCode));
+    }
+    let extended = key.flags & LLKHF_EXTENDED != 0;
+    if key.scanCode != 0 {
+        return (scan_to_evdev(key.scanCode, extended), None);
+    }
+    // SAFETY: hàm thuần tra bảng phím.
+    let scan = unsafe { MapVirtualKeyW(key.vkCode, MAPVK_VK_TO_VSC_EX) };
+    (scan_to_evdev(scan & 0xff, extended || scan & 0xff00 != 0), None)
+}
+
 struct LateReplacement {
     rep: Replacement,
     held: HeldPhysMods,
@@ -231,11 +245,15 @@ impl LateReplacement {
 impl HookState {
     /// Trả `true` nếu phải nuốt phím.
     fn on_key(&mut self, key: &KBDLLHOOKSTRUCT) -> bool {
-        if key.vkCode == u32::from(VK_PACKET) || key.scanCode & FAKE_SCAN_BIT != 0 {
+        let remote = self.engine.cfg.accept_remote_input;
+        // Ký tự Unicode (`VK_PACKET`) để trong `scanCode`, không xét cờ Ctrl giả.
+        let packet = key.vkCode == u32::from(VK_PACKET);
+        if (packet && !remote) || (!packet && key.scanCode & FAKE_SCAN_BIT != 0) {
             return false;
         }
-        // Phím do phần mềm khác phát (trình quản lý mật khẩu, macro): để nguyên, chỉ quên từ dở vì con trỏ đã dời.
-        if key.flags & LLKHF_INJECTED != 0 && !self.accept_injected {
+        // Phím do phần mềm khác phát (trình quản lý mật khẩu, macro, điều khiển từ xa khi chưa bật): để nguyên, chỉ quên từ
+        // dở vì con trỏ đã dời.
+        if key.flags & LLKHF_INJECTED != 0 && !remote && !self.accept_injected {
             self.engine.forget_word();
             return false;
         }
@@ -245,14 +263,14 @@ impl HookState {
             late.send();
         }
 
-        let code = scan_to_evdev(key.scanCode, key.flags & LLKHF_EXTENDED != 0);
+        let (code, ch) = read_key(key);
         let down = key.flags & LLKHF_UP == 0;
         if down {
             self.correct_modifiers(code);
         }
         // SAFETY: chỉ đọc trạng thái bật của Caps Lock.
         let capslock = unsafe { GetKeyState(i32::from(VK_CAPITAL)) } & 1 != 0;
-        let out = self.engine.on_key(KeyInput { code, down, capslock, now: Instant::now() });
+        let out = self.engine.on_key(KeyInput { code, ch, down, capslock, now: Instant::now() });
         if out.toggled {
             let _ = self.events.send(DaemonEvent::Toggle);
         }

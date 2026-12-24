@@ -1,7 +1,7 @@
 //! Gõ thử thật trên Windows: mở một ô nhập, phát phím Telex bằng `SendInput`, đọc lại chữ trong ô.
 //!
 //! Chạy daemon bản debug với `SWIFTKEY_ACCEPT_INJECTED=1` trước, rồi `type_probe [x y]` (toạ độ cửa sổ). Chỉ phát phím khi
-//! cửa sổ thử đang focus, mất focus là dừng. Hai exe phải cùng mức toàn vẹn (cùng nằm trong một thư mục build).
+//! cửa sổ thử đang focus, mất focus là dừng. Thêm `unicode` / `vk` để giả lập phần mềm điều khiển từ xa. Hai exe phải cùng mức toàn vẹn (cùng nằm trong một thư mục build).
 
 #[cfg(not(windows))]
 fn main() {
@@ -22,7 +22,7 @@ mod probe {
 
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
         MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VkKeyScanW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -90,7 +90,7 @@ mod probe {
         let sent = keys.bytes().filter(u8::is_ascii_alphabetic).count();
         let seen = LETTERS_SEEN.get();
         println!("     keys delivered {seen}/{sent}");
-        failed + i32::from(seen != sent)
+        failed + i32::from(seen != sent && !mode("unicode"))
     }
 
     fn check(hwnd: HWND, label: &str, want: &str, typed: impl FnOnce() -> bool) -> i32 {
@@ -150,8 +150,17 @@ mod probe {
         String::from_utf16_lossy(&buf[..len as usize])
     }
 
+    /// Giả lập phần mềm điều khiển từ xa: `type_probe unicode` gửi ký tự thẳng (`VK_PACKET`), `type_probe vk` gửi phím không
+    /// kèm mã quét.
+    fn mode(name: &str) -> bool {
+        std::env::args().any(|a| a == name)
+    }
+
     fn type_text(hwnd: HWND, text: &str) -> bool {
         text.encode_utf16().all(|unit| {
+            if mode("unicode") {
+                return send_unicode(hwnd, unit, false) && send_unicode(hwnd, unit, true);
+            }
             // SAFETY: chỉ tra bảng phím.
             let key = unsafe { VkKeyScanW(unit) } as u16;
             let shifted = key & 0x100 != 0;
@@ -177,21 +186,34 @@ mod probe {
             if !focused && !up {
                 return false;
             }
-            let input = INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: 0,
-                        wScan: MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16,
-                        dwFlags: KEYEVENTF_SCANCODE | if up { KEYEVENTF_KEYUP } else { 0 },
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            };
-            let sent = SendInput(1, &raw const input, size_of::<INPUT>() as i32) == 1;
-            pump(key_gap());
-            sent
+            let flags = if up { KEYEVENTF_KEYUP } else { 0 };
+            if mode("vk") {
+                emit(vk, 0, flags)
+            } else {
+                let scan = MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16;
+                emit(0, scan, flags | KEYEVENTF_SCANCODE)
+            }
         }
+    }
+
+    fn send_unicode(hwnd: HWND, unit: u16, up: bool) -> bool {
+        // SAFETY: chỉ đọc cửa sổ đang focus.
+        if unsafe { GetForegroundWindow() } != hwnd && !up {
+            return false;
+        }
+        emit(0, unit, KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 })
+    }
+
+    fn emit(vk: u16, scan: u16, flags: u32) -> bool {
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+            },
+        };
+        // SAFETY: `input` khởi tạo đủ, cỡ phần tử đúng `INPUT`.
+        let sent = unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) } == 1;
+        pump(key_gap());
+        sent
     }
 }

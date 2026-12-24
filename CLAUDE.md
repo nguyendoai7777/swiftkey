@@ -17,7 +17,7 @@ Kèm `packaging/gnome-extension/swiftkey-focus/`: GNOME Shell Extension tàng h�
 
 Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs`, `evdev_keymap.rs` với Linux:
 
-- `input.rs`: luồng hook `WH_KEYBOARD_LL` ⇒ `key_engine.rs` (thuần logic, có test) ⇒ `output.rs` (`SendInput` ký tự Unicode). Hook chuột chỉ gắn khi đang có từ gõ dở. Phím do phần mềm khác phát thì để nguyên.
+- `input.rs`: luồng hook `WH_KEYBOARD_LL` ⇒ `key_engine.rs` (thuần logic, có test) ⇒ `output.rs` (`SendInput` ký tự Unicode). Hook chuột chỉ gắn khi đang có từ gõ dở. Phím do phần mềm khác phát thì để nguyên, trừ khi bật công tắc `acceptRemoteInput` (S-6, mặc định tắt): khi đó nhận cả phím thiếu mã quét và ký tự Unicode `VK_PACKET` của phần mềm điều khiển từ xa (thử: `type_probe [x y] vk|unicode`, không đặt `SWIFTKEY_ACCEPT_INJECTED`).
 - `tray.rs`: `Shell_NotifyIcon` trên luồng riêng (menu khay có vòng lặp riêng, không được chặn hook). `focus.rs`: cửa sổ đang focus.
 - Menu chuột phải của khay do `swiftkey-ui --tray-menu x y` vẽ (`crates/ui/src/tray_menu.rs`, cùng dáng fastcast): popup trong suốt + `materiant::menu`, gửi lệnh qua IPC rồi thoát; đo 24/12/2026 hiện sau ~0,6 s (release, khởi động GPU chiếm ~0,35 s). Không bật được UI thì `tray.rs` dùng menu của hệ thống. Cỡ cửa sổ ước lượng dư (`CHAR_EM`, `KEY_CHIP`): thiếu là nhãn bị cắt "..." (cấm, D-34).
 - Mã ứng dụng là tên exe **bỏ đuôi `.exe`**: lõi coi mã có đuôi `.exe` là game chạy qua Wine và tự chuyển EN.

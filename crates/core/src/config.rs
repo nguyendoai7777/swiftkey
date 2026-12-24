@@ -104,6 +104,8 @@ pub struct Config {
     pub snippet_hotkey: HotkeyBinding,
     pub snippets: Vec<SnippetEntry>,
     pub excluded_apps: Vec<ExcludedApp>,
+    /// Windows: bỏ dấu cả phím do phần mềm khác gửi vào (điều khiển từ xa). Tắt ⇒ để nguyên (S-6).
+    pub accept_remote_input: bool,
 }
 
 impl Default for Config {
@@ -120,6 +122,7 @@ impl Default for Config {
             snippet_hotkey: HotkeyBinding::default_snippet(),
             snippets: Vec::new(),
             excluded_apps: Vec::new(),
+            accept_remote_input: false,
         }
     }
 }

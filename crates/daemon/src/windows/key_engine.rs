@@ -22,6 +22,8 @@ const REPEAT_WINDOW: Duration = Duration::from_millis(1100);
 #[derive(Debug, Clone, Copy)]
 pub struct KeyInput {
     pub code: u16,
+    /// Ký tự gửi thẳng dạng Unicode (phần mềm điều khiển từ xa): không có mã phím, `code` = 0.
+    pub ch: Option<char>,
     pub down: bool,
     pub capslock: bool,
     pub now: Instant,
@@ -214,7 +216,7 @@ impl KeyEngine {
             self.telex.on_backspace();
             return KeyOutcome::default();
         }
-        let Some(ch) = evdev_to_ascii(code, mods.shift, key.capslock) else {
+        let Some(ch) = key.ch.or_else(|| evdev_to_ascii(code, mods.shift, key.capslock)) else {
             self.telex.clear();
             return KeyOutcome::default();
         };
@@ -256,6 +258,7 @@ mod tests {
             let engine = KeyEngine::new(EngineRuntimeConfig {
                 effective_vi: vietnamese,
                 in_game: false,
+                accept_remote_input: false,
                 focus_window_key: String::new(),
                 shift_backspace: false,
                 telex: config.telex,
@@ -275,7 +278,7 @@ mod tests {
 
         fn key(&mut self, code: u16, down: bool) -> KeyOutcome {
             self.now += Duration::from_millis(20);
-            let out = self.engine.on_key(KeyInput { code, down, capslock: false, now: self.now });
+            let out = self.engine.on_key(KeyInput { code, ch: None, down, capslock: false, now: self.now });
             self.toggles += usize::from(out.toggled);
             if down && !out.swallow {
                 self.reached_app += 1;
@@ -324,6 +327,25 @@ mod tests {
         b.text(keys);
         assert_eq!(b.reached_app, keys.len());
         assert_ne!(b.screen, keys, "Telex still applies");
+    }
+
+    /// Ký tự Unicode từ phần mềm remote cũng bỏ dấu được.
+    #[test]
+    fn unicode_packets_are_composed_like_keys() {
+        let mut b = Bench::new(true);
+        for ch in "tieengs".chars() {
+            b.now += Duration::from_millis(20);
+            let press = KeyInput { code: 0, ch: Some(ch), down: true, capslock: false, now: b.now };
+            let out = b.engine.on_key(press);
+            assert!(!out.swallow);
+            b.screen.push(ch);
+            if let Some(r) = out.replacement {
+                (0..r.backspaces).for_each(|_| { b.screen.pop(); });
+                b.screen.push_str(&r.text);
+            }
+            b.engine.on_key(KeyInput { down: false, ..press });
+        }
+        assert_eq!(b.screen, "tiếng");
     }
 
     #[test]

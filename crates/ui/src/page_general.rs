@@ -111,6 +111,19 @@ pub fn render_general_page(
             cx,
         ));
 
+    #[cfg(windows)]
+    let main_card = main_card.child(setting_switch_row(
+        "sw-remote-input",
+        i18n.t("general.remote_input"),
+        Some(i18n.t("general.remote_input_desc")),
+        cfg.accept_remote_input,
+        cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            this.mutate_config(move |c| c.accept_remote_input = on, cx);
+        }),
+        cx,
+    ));
+
     let lang_ix = match cfg.language {
         Language::Vi => 0,
         Language::En => 1,
