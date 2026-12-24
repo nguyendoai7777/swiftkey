@@ -102,7 +102,7 @@ pub fn render_general_page(
         .child(setting_switch_row(
             "sw-jz-onset",
             i18n.t("general.allow_jz_onset"),
-            Some(i18n.t("general.allow_jz_onset_desc")),
+            None,
             cfg.telex.allow_jz_onset,
             cx.listener(|this, on: &bool, _, cx| {
                 let on = *on;
