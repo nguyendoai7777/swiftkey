@@ -2,6 +2,7 @@
 //! chỉ xuất lệnh xoá lùi tối thiểu `(backspaces, replacement)` khi âm tiết thực sự biến đổi.
 
 pub(crate) mod english_guard;
+mod pending;
 pub mod syllable;
 pub mod tables;
 mod undo;
@@ -265,12 +266,13 @@ impl TelexEngine {
         let had_vn = has_vietnamese_transform(&appended);
         if had_vn {
             if let Some(mut syl) = parse_syllable(&appended) {
-                // Tự khớp `ư` + `o` + phụ âm cuối / nguyên âm cuối thành `ươ` (vd gõ `t` `ư` `o` `n` `g` ⇒ `tương`).
+                // Tự khớp `ưo` / `uơ` + phụ âm cuối / nguyên âm cuối thành `ươ` (vd `tưong` ⇒ `tương`, `thuởng` ⇒ `thưởng`).
                 for i in 0..syl.vowels.len().saturating_sub(1) {
-                    if syl.vowels[i].base == BaseVowel::Uw
-                        && syl.vowels[i + 1].base == BaseVowel::O
+                    let pair = (syl.vowels[i].base, syl.vowels[i + 1].base);
+                    if matches!(pair, (BaseVowel::Uw, BaseVowel::O) | (BaseVowel::U, BaseVowel::Ow))
                         && (!syl.coda.is_empty() || syl.vowels.len() >= 3)
                     {
+                        syl.vowels[i].base = BaseVowel::Uw;
                         syl.vowels[i + 1].base = BaseVowel::Ow;
                     }
                 }
@@ -619,5 +621,58 @@ mod tests {
     fn tables_cover_exact_67_pairs_134_chars() {
         let pairs = tables::non_ascii_vietnamese_pairs();
         assert_eq!(pairs.len(), 67);
+    }
+
+    /// Mọi vần tiếng Việt.
+    const RHYMES: &str = "a ac ach ai am an ang anh ao ap at au ay ăc ăm ăn ăng ăp ăt âc âm ân âng âp ât âu ây \
+        e ec em en eng eo ep et ê êch êm ên ênh êp êt êu i ia ich iêc iêm iên iêng iêp iêt iêu im in inh ip it iu \
+        o oa oac oach oai oam oan oang oanh oao oap oat oay oăc oăm oăn oăng oăt oc oe oen oeo oet oi om on ong op ot \
+        ô ôc ôi ôm ôn ông ôp ôt ơ ơi ơm ơn ơp ơt u ua uân uâng uât uây uê uêch uênh ui uơ uy uya uych uynh uyên uyêt uyt uyu \
+        uôc uôi uôm uôn uông uôt uc um un ung up ut ư ưa ưc ưi ưm ưn ưng ưt ưu ươc ươi ươm ươn ương ươp ươt ươu \
+        y yêm yên yêng yêt yêu";
+
+    /// Gõ mũ / râu ngay sau chữ hoặc dồn cuối từ đều phải ra đúng, với mọi phụ âm đầu, vần và dấu thanh.
+    #[test]
+    fn every_rhyme_types_in_both_mark_orders() {
+        let cfg = TelexConfig::default();
+        for rhyme in RHYMES.split_whitespace() {
+            for onset in ["", "b", "ch", "đ", "h", "kh", "l", "ngh", "t", "th", "v", "x"] {
+                // `uơ` chỉ có sau `h` / `kh` / `th`; chỗ khác `uow` là `ươ` đang gõ dở.
+                if rhyme == "uơ" && !matches!(onset, "h" | "kh" | "th") {
+                    continue;
+                }
+                let stop = rhyme.ends_with(['c', 'p', 't']) || rhyme.ends_with("ch");
+                for tone in if stop { "sj" } else { "sfrxj" }.chars() {
+                    let plain: Vec<char> = format!("{onset}{rhyme}").chars().collect();
+                    let syl = parse_syllable(&plain).unwrap();
+                    let marked = Tone::from_telex_key(tone).unwrap();
+                    let want: String = render_with_repositioned_tone(&plain, &syl, marked, true).into_iter().collect();
+                    let (mut inline, mut letters, mut marks) = (String::new(), String::new(), String::new());
+                    for &c in &plain {
+                        let keys: String = reconstruct_raw_keys(&[c]).into_iter().collect();
+                        inline.push_str(&keys);
+                        if c == 'đ' {
+                            letters.push_str(&keys);
+                            continue;
+                        }
+                        letters.push_str(&keys[..1]);
+                        if marks != "w" {
+                            marks.push_str(&keys[1..]);
+                        }
+                    }
+                    assert_eq!(type_seq(&format!("{inline}{tone}"), &cfg), want);
+                    assert_eq!(type_seq(&format!("{letters}{marks}{tone}"), &cfg), want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tone_before_mark_and_open_uo_rhymes() {
+        let cfg = TelexConfig::default();
+        assert_eq!(type_seq("uiw uiwr guwir uirw", &cfg), "ưi ửi gửi ửi");
+        assert_eq!(type_seq("neuse huese cuusw", &cfg), "nếu huế cứu");
+        assert_eq!(type_seq("thuowr thuowrng huowng nguowif", &cfg), "thuở thưởng hương người");
+        assert_eq!(type_seq("guest reuse true user build quick", &cfg), "guest reuse true user build quick");
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::config::TelexConfig;
 
+use super::pending::awaits_mark;
 use super::undo::{strip_marks, unstroke};
 use super::tables::{BaseVowel, Tone, compose_vowel, decompose_vowel, is_vietnamese_d};
 
@@ -145,17 +146,6 @@ pub(crate) fn is_plausible_vietnamese(syl: &ParsedSyllable, jz_onset: bool) -> b
     {
         return false;
     }
-    // Chặn các cụm nguyên âm tiếng Anh phổ biến sau `w` biến thành `ư` (vd `wi` trong `window`, `we` trong `web`).
-    if syl.onset.is_empty()
-        && syl.vowels.len() >= 2
-        && syl.vowels[0].base == BaseVowel::Uw
-        && matches!(
-            syl.vowels[1].base,
-            BaseVowel::E | BaseVowel::Ee | BaseVowel::I | BaseVowel::O | BaseVowel::Y
-        )
-    {
-        return false;
-    }
     true
 }
 
@@ -285,7 +275,10 @@ pub(crate) fn try_apply_telex(
             return StepOutcome::Undo(plain);
         }
         syl.tone = new_tone;
-        if cfg.auto_restore_english && !is_plausible_vietnamese(&syl, cfg.allow_jz_onset) {
+        if cfg.auto_restore_english
+            && !is_plausible_vietnamese(&syl, cfg.allow_jz_onset)
+            && !awaits_mark(&syl, cfg.allow_jz_onset)
+        {
             return StepOutcome::NotApplicable;
         }
         return StepOutcome::Transformed(render_with_repositioned_tone(
@@ -439,7 +432,10 @@ fn try_horn_breve(
             && matches!(b, BaseVowel::O | BaseVowel::Ow | BaseVowel::Oo)
             && (a, b) != (BaseVowel::Uw, BaseVowel::Ow)
         {
-            syl.vowels[i].base = BaseVowel::Uw;
+            // `thuở`, `huơ`: vần mở sau `h` / `kh` / `th` là `uơ`; gõ tiếp âm cuối thì `feed_char` đổi sang `ươ`.
+            let open_uo = b == BaseVowel::O && vlen == 2 && syl.coda.is_empty();
+            let keep_u = a == BaseVowel::U && open_uo && matches!(syl.onset.as_str(), "h" | "kh" | "th");
+            syl.vowels[i].base = if keep_u { BaseVowel::U } else { BaseVowel::Uw };
             syl.vowels[i + 1].base = BaseVowel::Ow;
             if !cfg.auto_restore_english || is_plausible_vietnamese(syl, cfg.allow_jz_onset) {
                 let tone = syl.tone;
