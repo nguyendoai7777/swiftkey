@@ -12,6 +12,8 @@ mod focus_bus;
 #[cfg(target_os = "linux")]
 mod hotkey_listener;
 #[cfg(target_os = "linux")]
+mod layout_watch;
+#[cfg(target_os = "linux")]
 mod sni;
 mod state;
 #[cfg(any(target_os = "linux", windows, test))]
@@ -28,7 +30,7 @@ use std::fs;
 use std::path::Path;
 
 #[cfg(unix)]
-use state::{DaemonCore, SideEffect, spawn_ui_process};
+use state::{DaemonCore, SideEffect, close_ui_windows, spawn_ui_process};
 use swiftkey_core::ipc::{self, Request, Response};
 use swiftkey_core::paths;
 #[cfg(unix)]
@@ -146,6 +148,12 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
     #[cfg(target_os = "linux")]
     let mut hotkey_handle = hotkey_listener::HotkeyHandle::spawn(&core, hk_tx);
 
+    let (layout_tx, mut layout_rx) = unbounded_channel::<bool>();
+    #[cfg(target_os = "linux")]
+    let _layout_watch = layout_watch::spawn(layout_tx);
+    #[cfg(not(target_os = "linux"))]
+    drop(layout_tx);
+
     // Nếu máy còn thiếu quyền thiết bị (/dev/uinput / /dev/input), tự bật cửa sổ thiết lập kể cả khi chạy --autostart.
     let needs_setup = SystemHealth::probe(core.bridge_connected).needs_onboarding();
     if open_ui_on_start || needs_setup {
@@ -225,7 +233,7 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                 #[cfg(target_os = "linux")]
                 match action {
                     tray_icon::TrayAction::ToggleMode => {
-                        if core.runtime.toggle_manual(&mut core.config) {
+                        if !core.foreign_layout && core.runtime.toggle_manual(&mut core.config) {
                             let _ = core.save_config();
                         }
                         hotkey_handle.sync_from_core(&core, false);
@@ -252,9 +260,22 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                 }
             }
             Some(()) = recv_hotkey(&mut hk_rx) => {
-                if core.runtime.toggle_manual(&mut core.config) {
+                if !core.foreign_layout && core.runtime.toggle_manual(&mut core.config) {
                     let _ = core.save_config();
                 }
+                #[cfg(target_os = "linux")]
+                {
+                    hotkey_handle.sync_from_core(&core, false);
+                    tray.update(
+                        &core.i18n,
+                        core.effective_vietnamese(),
+                        core.config.snippets_enabled,
+                        core.auto_excluded_label().as_deref(),
+                    );
+                }
+            }
+            Some(foreign) = layout_rx.recv() => {
+                core.foreign_layout = foreign;
                 #[cfg(target_os = "linux")]
                 {
                     hotkey_handle.sync_from_core(&core, false);
@@ -270,6 +291,7 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
         }
     }
 
+    close_ui_windows();
     // Nhả `EVIOCGRAB` và huỷ thiết bị `/dev/uinput` trước khi xoá socket để tiến trình `--replace` tiếp quản mượt mà.
     #[cfg(target_os = "linux")]
     hotkey_handle.shutdown();

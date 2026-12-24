@@ -15,6 +15,9 @@ pub struct EngineRuntimeConfig {
     #[cfg(windows)]
     pub accept_remote_input: bool,
     pub shift_backspace: bool,
+    /// Bố cục phím không phải `us`: phím tắt VI / EN không được bật bỏ dấu.
+    #[cfg(target_os = "linux")]
+    pub foreign_layout: bool,
     pub focus_window_key: String,
     pub telex: TelexConfig,
     pub target_hotkey: Option<Hotkey>,
@@ -38,10 +41,13 @@ pub fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
         #[cfg(windows)]
         accept_remote_input: core.config.accept_remote_input,
         shift_backspace: core.use_shift_backspace(),
+        #[cfg(target_os = "linux")]
+        foreign_layout: core.foreign_layout,
         focus_window_key,
         telex: core.config.telex.clone(),
         target_hotkey: core.config.toggle_hotkey.current,
-        snippets_enabled: core.config.snippets_enabled,
+        // Gõ tắt cũng phát mã phím theo bảng `us`.
+        snippets_enabled: core.config.snippets_enabled && !core.foreign_layout,
         snippet_hotkey: core.config.snippet_hotkey.current,
         snippets: core.config.snippets.clone(),
         suspended: core.hotkeys_suspended,

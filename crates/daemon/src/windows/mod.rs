@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 
-use crate::state::{DaemonCore, SideEffect, spawn_ui_process};
+use crate::state::{DaemonCore, SideEffect, close_ui_windows, spawn_ui_process};
 use crate::tray_icon::TrayAction;
 pub use registry::set_run_entry;
 
@@ -95,6 +95,7 @@ pub async fn run_daemon(pipe: PathBuf, open_ui_on_start: bool, initial_tab: usiz
         input.sync_from_core(&core);
         tray.update(&core);
     }
+    close_ui_windows();
 }
 
 /// Trả `false` khi phải thoát.

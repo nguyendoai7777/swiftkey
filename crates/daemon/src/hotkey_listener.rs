@@ -281,7 +281,7 @@ fn process_keyboard_key(
     }
 
     if st.matcher.feed(code, val, st.cfg.target_hotkey, st.cfg.suspended) {
-        st.cfg.effective_vi = !st.cfg.effective_vi;
+        st.cfg.effective_vi = !st.cfg.effective_vi && !st.cfg.foreign_layout;
         st.telex.lock_stale_syllable();
         let _ = toggle_tx.send(());
         if !is_modifier_key(code) && val == VAL_PRESS {

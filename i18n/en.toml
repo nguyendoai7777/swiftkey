@@ -11,6 +11,7 @@ toggle_vi = "EN"
 toggle_en = "VI"
 snippets = "Snippets"
 quit = "Quit"
+foreign_layout = "Non-US keyboard layout"
 
 [window]
 minimize = "Minimize"

@@ -5,7 +5,8 @@ use std::env;
 #[cfg(not(windows))]
 use std::fs;
 use std::io;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 use swiftkey_core::app_list::{self, FocusApp};
 use swiftkey_core::config::{
@@ -16,6 +17,7 @@ use swiftkey_core::ipc::{DaemonStatus, Request, Response};
 use swiftkey_core::paths::{self, SystemHealth};
 
 const MAX_RECENT_APPS: usize = 16;
+static UI_WINDOWS: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 pub struct DaemonCore {
     pub config: Config,
@@ -26,6 +28,8 @@ pub struct DaemonCore {
     pub hotkeys_suspended: bool,
     pub bridge_connected: bool,
     pub active_tab: usize,
+    /// Linux: đang dùng bố cục phím không phải `us` (`layout_watch.rs`) ⇒ phím đi thẳng.
+    pub foreign_layout: bool,
 }
 
 impl DaemonCore {
@@ -47,6 +51,7 @@ impl DaemonCore {
             hotkeys_suspended: false,
             bridge_connected: false,
             active_tab: 0,
+            foreign_layout: false,
         }
     }
 
@@ -76,12 +81,12 @@ impl DaemonCore {
     }
 
     pub fn effective_vietnamese(&self) -> bool {
-        self.runtime.effective_vietnamese(&self.config)
+        !self.foreign_layout && self.runtime.effective_vietnamese(&self.config)
     }
 
     #[cfg(any(target_os = "linux", windows))]
     pub fn engine_vietnamese(&self) -> bool {
-        self.runtime.engine_vietnamese(&self.config)
+        !self.foreign_layout && self.runtime.engine_vietnamese(&self.config)
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -90,6 +95,9 @@ impl DaemonCore {
     }
 
     pub fn auto_excluded_label(&self) -> Option<String> {
+        if self.foreign_layout {
+            return Some(self.i18n.t("tray.foreign_layout").to_owned());
+        }
         self.runtime
             .active_exclusion()
             .map(|m| m.label().to_owned())
@@ -215,11 +223,25 @@ pub fn ui_exe() -> io::Result<std::path::PathBuf> {
 /// Bật cửa sổ cài đặt.
 pub fn spawn_ui_process() {
     let Ok(ui_exe) = ui_exe() else { return };
-    let _ = Command::new(ui_exe)
+    let child = Command::new(ui_exe)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn();
+    if let (Ok(child), Ok(mut windows)) = (child, UI_WINDOWS.lock()) {
+        // Cửa sổ đã đóng thì thu dọn luôn, khỏi để tiến trình xác sống.
+        windows.retain_mut(|w| matches!(w.try_wait(), Ok(None)));
+        windows.push(child);
+    }
+}
+
+/// Đóng mọi cửa sổ cài đặt do tiến trình này mở (lúc thoát app).
+pub fn close_ui_windows() {
+    let Ok(mut windows) = UI_WINDOWS.lock() else { return };
+    for mut window in windows.drain(..) {
+        let _ = window.kill();
+        let _ = window.wait();
+    }
 }
 
 /// Windows: giá trị `Run` của người dùng hiện tại, tên theo bản (dev / cài) như tệp autostart của Linux.
@@ -262,6 +284,7 @@ mod tests {
             game_desktop_ids: HashSet::new(),
             hotkeys_suspended: false,
             bridge_connected: false,
+            foreign_layout: false,
             active_tab: 0,
         };
         assert_eq!(core.status_snapshot().active_tab, 0);
