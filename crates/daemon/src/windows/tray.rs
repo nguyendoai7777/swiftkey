@@ -1,8 +1,10 @@
 //! Khay hệ thống Windows (`Shell_NotifyIcon`) trên luồng riêng: menu khay chạy vòng lặp của nó, không được chặn hook bàn phím.
-//! Hành vi như bản Linux (`sni.rs`): chuột trái đổi VI / EN, chuột giữa mở cài đặt, chuột phải hiện menu.
+//! Hành vi như bản Linux (`sni.rs`): chuột trái đổi VI / EN, chuột giữa mở cài đặt, chuột phải hiện menu. Menu do
+//! `swiftkey-ui --tray-menu` vẽ (daemon không mang UI); không bật được UI thì dùng menu của hệ thống.
 
 use std::cell::RefCell;
 use std::mem::size_of;
+use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
@@ -15,7 +17,7 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    AllowSetForegroundWindow, AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
     HICON, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY,
@@ -26,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::DaemonEvent;
 use super::registry::taskbar_is_light;
 use super::wide;
-use crate::state::DaemonCore;
+use crate::state::{DaemonCore, ui_exe};
 use crate::tray_icon::{TrayAction, TrayBadge, render_argb};
 
 const WM_VIEW_CHANGED: u32 = WM_APP + 1;
@@ -191,7 +193,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             WM_LBUTTONUP => send(TrayAction::ToggleMode),
             WM_MBUTTONUP => send(TrayAction::OpenSettings),
             WM_RBUTTONUP => {
-                if let Some(action) = popup_menu(hwnd) {
+                if !spawn_menu(hwnd)
+                    && let Some(action) = popup_menu(hwnd)
+                {
                     send(action);
                 }
             }
@@ -218,6 +222,30 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 fn send(action: TrayAction) {
     with_state(|st| st.events.send(DaemonEvent::Tray(action)));
+}
+
+/// Bật menu do `swiftkey-ui` vẽ tại con trỏ.
+fn spawn_menu(hwnd: HWND) -> bool {
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: `at` là biến cục bộ; `hwnd` của luồng này. Đang ở trước thì mới cho được tiến trình con lên trước.
+    unsafe {
+        GetCursorPos(&raw mut at);
+        SetForegroundWindow(hwnd);
+    }
+    let child = ui_exe().and_then(|exe| {
+        Command::new(exe).args(["--tray-menu", &at.x.to_string(), &at.y.to_string()]).spawn()
+    });
+    match child {
+        Ok(child) => {
+            // SAFETY: chỉ nhận mã tiến trình.
+            unsafe { AllowSetForegroundWindow(child.id()) };
+            true
+        }
+        Err(err) => {
+            eprintln!("swiftkey: cannot start tray menu: {err}");
+            false
+        }
+    }
 }
 
 /// Không giữ `STATE` khi menu mở: `TrackPopupMenu` chạy vòng thông điệp lồng, `wnd_proc` vẫn được gọi.

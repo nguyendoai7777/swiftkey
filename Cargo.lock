@@ -5086,9 +5086,11 @@ dependencies = [
  "embed-resource",
  "log",
  "materiant",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "swiftkey-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

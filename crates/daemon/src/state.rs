@@ -202,14 +202,15 @@ pub enum SideEffect {
     Quit,
 }
 
-/// Bật cửa sổ `swiftkey-ui` nằm cùng thư mục với `swiftkey`.
+/// Đường dẫn `swiftkey-ui` nằm cùng thư mục với `swiftkey`.
+pub fn ui_exe() -> io::Result<std::path::PathBuf> {
+    let name = if cfg!(windows) { "swiftkey-ui.exe" } else { "swiftkey-ui" };
+    Ok(env::current_exe()?.with_file_name(name))
+}
+
+/// Bật cửa sổ cài đặt.
 pub fn spawn_ui_process() {
-    let Ok(exe) = env::current_exe() else { return };
-    let ui_exe = exe.with_file_name(if cfg!(windows) {
-        "swiftkey-ui.exe"
-    } else {
-        "swiftkey-ui"
-    });
+    let Ok(ui_exe) = ui_exe() else { return };
     let _ = Command::new(ui_exe)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

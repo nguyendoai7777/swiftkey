@@ -15,6 +15,8 @@ mod recorder;
 mod setup_wizard;
 mod shell;
 mod title_bar;
+#[cfg(windows)]
+mod tray_menu;
 
 use materiant::gpui_kit::{
     self, App, AppContext, Bounds, WindowBounds, WindowDecorations, WindowOptions, px, size,
@@ -31,6 +33,11 @@ const WINDOW_WIDTH: f32 = 860.0;
 const WINDOW_HEIGHT: f32 = 620.0;
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(at) = tray_menu::requested() {
+        return tray_menu::run(at);
+    }
+
     let initial = daemon_link::fetch_initial_status();
     let theme_choice = initial.config.theme;
 
