@@ -48,7 +48,7 @@ swiftkey_dev_desktop_entry() {
 Type=Application
 Name=Swiftkey (dev)
 Exec=$CARGO_TARGET_DIR/debug/swiftkey-ui
-Icon=preferences-desktop-keyboard
+Icon=$repo/packaging/linux/icons/256x256.png
 Terminal=false
 Categories=Utility;Settings;
 StartupWMClass=swiftkey.dev
