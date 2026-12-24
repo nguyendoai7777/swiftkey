@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use swiftkey_core::hotkey::{Hotkey, Key, Modifiers, NamedKey};
 
 const CHORD_HOLD_THRESHOLD: Duration = Duration::from_millis(180);
+/// Gõ lướt hay chồng 2–3 phím chưa kịp nhả (`cuawr`); từ chừng này trở lên mới coi là đè phím hàng loạt.
+const MASH_HELD_KEYS: usize = 4;
 const STALE_BUFFER_TIMEOUT: Duration = Duration::from_millis(3500);
 
 pub const VAL_RELEASE: i32 = 0;
@@ -341,7 +343,7 @@ fn is_swiftkey_virtual_device(sys_event_dir: &Path) -> bool {
 pub struct KeyPressDisposition {
     /// Bộ đệm âm tiết cũ đã quá hạn nghỉ (`>= 3,5 giây`) ⇒ xoá sạch trước khi nhận phím mới.
     pub expired_stale: bool,
-    /// Đang giữ phím khác kiểu chơi game / tổ hợp WASD (`>= 180 ms` hoặc `>= 2` phím thường cùng lúc) ⇒ đi thẳng 1:1.
+    /// Đang giữ phím khác kiểu chơi game (một phím giữ `>= 180 ms`, hoặc `>= MASH_HELD_KEYS` phím cùng lúc) ⇒ đi thẳng 1:1.
     pub bypass_chord: bool,
 }
 
@@ -403,7 +405,7 @@ impl KeyActivityGuard {
 
         KeyPressDisposition {
             expired_stale,
-            bypass_chord: other_held >= 2 || any_held_long,
+            bypass_chord: other_held >= MASH_HELD_KEYS || any_held_long,
         }
     }
 }
@@ -516,6 +518,17 @@ mod tests {
         let d2 = guard.on_press(32, t0 + Duration::from_millis(60));
         assert!(!d2.bypass_chord);
         guard.on_release(32);
+
+        // Gõ `cuawr` thật nhanh: `u`, `a`, `w` chưa kịp nhả lúc bấm `r` ⇒ vẫn phải ra `cửa`.
+        guard.reset();
+        for (i, code) in [46_u16, 22, 30, 17, 19].into_iter().enumerate() {
+            let at = t0 + Duration::from_millis(100 + 30 * i as u64);
+            assert!(!guard.on_press(code, at).bypass_chord, "key {code}");
+            if i == 0 {
+                guard.on_release(code);
+            }
+        }
+        guard.reset();
 
         // Giữ phím Space (57) khoá camera trong LoL > 180 ms rồi bấm E (18) + F (33) ⇒ bypass_chord = true!
         let _ = guard.on_press(57, t0 + Duration::from_millis(200));
