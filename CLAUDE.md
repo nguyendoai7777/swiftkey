@@ -7,7 +7,7 @@ Triết lý (S-1): **Zero-IBus + chỉ hỗ trợ Telex + tự viết từ con s
 
 | Crate | Loại | Việc | Không được mang |
 | --- | --- | --- | --- |
-| `crates/core` — `swiftkey-core` | lib | Cấu hình JSON (`config.json` camelCase), mô hình phím tắt `Hotkey` (hỗ trợ cả tổ hợp chỉ modifier như `Ctrl+Shift` lẫn phím thường + lịch sử kiểu `fastcast`), danh sách ứng dụng loại trừ (`excludedApps`) + đối chiếu focus, quét `.desktop` Linux, i18n (`vi`/`en`), khung IPC Unix socket, lõi `TelexEngine` + bảng XKB Unicode `~/.config/xkb/symbols/us` (134 ký tự tiếng Việt) | UI, GPU, D-Bus |
+| `crates/core` — `swiftkey-core` | lib | Cấu hình JSON (`config.json` camelCase), mô hình phím tắt `Hotkey` (hỗ trợ cả tổ hợp chỉ modifier như `Ctrl+Shift` lẫn phím thường + lịch sử kiểu `fastcast`), danh sách ứng dụng loại trừ (`excludedApps`) + đối chiếu focus, quét `.desktop` Linux, i18n (`vi`/`en`), khung IPC Unix socket, lõi `TelexEngine` + bảng XKB Unicode `~/.config/xkb/symbols/{us,gb}` (134 ký tự tiếng Việt) | UI, GPU, D-Bus |
 | `crates/daemon` — bin `swiftkey` | bin | Tiến trình nền siêu nhẹ (`RssAnon` ~850 kB, 2 luồng): IPC server, khay hệ thống SNI (`VI` / `EN` outline), cầu nối D-Bus nhận sự kiện đổi cửa sổ từ GNOME Focus Bridge (`swiftkey-focus`), luồng thời gian thực `swiftkey-input` (`libc::poll` trên `evdev` ↔ `TelexEngine` ↔ `/dev/uinput`, lọc click chuột bằng `EVIOCSMASK` 0% CPU lúc di chuột), bật `swiftkey-ui` | GPUI, `materiant`, GTK |
 | `crates/ui` — bin `swiftkey-ui` | bin | Cửa sổ cấu hình (GPUI + `materiant` + `devtool`): trang Chung, trang Phím tắt (hộp thoại ghi phím tắt kiểu `fastcast`, hỗ trợ nhấn-nhả `Ctrl+Shift`, thẻ Gõ tắt), trang Ứng dụng loại trừ (hộp chọn App Đang mở / Vừa dùng / Đã cài đặt). Đóng cửa sổ ⇒ `exit(0)` (0 MB RAM nền) | `evdev`, `uinput`, D-Bus trực tiếp |
 
@@ -33,7 +33,7 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 
 `build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Version gói là `<version>+<số commit>.<lần build>` (vd `0.1.0+24.2`): build lại cùng commit vẫn tăng số, nên bản vừa build luôn cài đè được. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
 
-Bố cục phím khác `us` (vd English UK) thì phím đi thẳng. Bố cục đang dùng do extension báo (`NotifyLayout` / `GetLayout`); đừng dựa vào `mru-sources` của `gsettings`: GNOME không ghi khoá đó trên máy không có IBus. Sửa `extension.js` thì phải đăng xuất rồi đăng nhập lại GNOME mới nạp bản mới.
+Bảng chữ tiếng Việt nằm trong cả `us` lẫn `gb` (`~/.config/xkb/symbols/`, `SUPPORTED_LAYOUTS` ở `core/src/xkb.rs`), nên hai bố cục này gõ được mà không cần biết đang ở bố cục nào; ký tự khác phím giữa US và UK (`@ " # ~ \ |`) phát qua tầng riêng. Bố cục khác nữa (vd tiếng Đức) thì phím đi thẳng: bố cục đang dùng do extension báo (`NotifyLayout` / `GetLayout`); đừng dựa vào `mru-sources` của `gsettings`: GNOME không ghi khoá đó trên máy không có IBus. Sửa `extension.js` thì phải đăng xuất rồi đăng nhập lại GNOME mới nạp bản mới.
 
 ## Luật riêng
 

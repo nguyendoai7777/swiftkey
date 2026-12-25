@@ -28,7 +28,7 @@ pub struct DaemonCore {
     pub hotkeys_suspended: bool,
     pub bridge_connected: bool,
     pub active_tab: usize,
-    /// Linux: đang dùng bố cục phím không phải `us` (`layout_watch.rs`) ⇒ phím đi thẳng.
+    /// Linux: đang dùng bố cục phím không có bảng chữ tiếng Việt (`layout_watch.rs`) ⇒ phím đi thẳng.
     pub foreign_layout: bool,
 }
 

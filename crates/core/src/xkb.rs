@@ -1,18 +1,21 @@
 //! Ánh xạ toàn bộ 134 ký tự tiếng Việt (67 cặp thường/HOA) vào tầng 3..8 (`EIGHT_LEVEL_ALPHABETIC`) của 26 phím chữ `a..z`
-//! trong `~/.config/xkb/symbols/us`, dùng `<FK19>` (`ISO_Level3_Shift`) và `<FK24>` (`ISO_Level5_Shift`).
-//! Giữ nguyên tuyệt đối tầng 1 & 2 US QWERTY, không đụng bất kỳ phím media `inet(evdev)` hay phím lạ nào bị Chromium nuốt.
+//! trong `~/.config/xkb/symbols/{us,gb}`, dùng `<FK19>` (`ISO_Level3_Shift`) và `<FK24>` (`ISO_Level5_Shift`).
+//! Giữ nguyên tuyệt đối tầng 1 & 2 của bố cục gốc (US, UK), không đụng bất kỳ phím media `inet(evdev)` hay phím lạ nào bị Chromium nuốt.
 
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use crate::telex::tables::non_ascii_vietnamese_pairs;
+use crate::xkb_uk::UK_KEYS;
 
-pub const MANAGED_HEADER: &str = "// X-Swiftkey-Managed-XKB: v5";
+pub const MANAGED_HEADER: &str = "// X-Swiftkey-Managed-XKB: v6";
+/// Bố cục của GNOME (`sources`) có bảng chữ tiếng Việt.
+pub const SUPPORTED_LAYOUTS: [&str; 2] = ["us", "gb"];
 /// `<FK19>` (`KEY_F19 = 189`, XKB `197`) — đóng vai `ISO_Level3_Shift` (`Mod5`), không bị `inet(evdev)` ghi đè.
 pub const EVDEV_KEY_F19_LVL3: u16 = 189;
 /// `<FK24>` (`KEY_F24 = 194`, XKB `202`) — đóng vai `ISO_Level5_Shift` (`Mod3`), không bị `inet(evdev)` ghi đè.
@@ -90,18 +93,36 @@ const US_PUNCT_DIGIT_KEYS: [(&str, &str, &str); 21] = [
     ("AB10", "slash", "question"),
 ];
 
-/// Sinh nội dung tệp `~/.config/xkb/symbols/us` độc lập hoàn toàn (tương thích 100% cả `libxkbcommon` Wayland lẫn `xkbcomp` XWayland).
-pub fn generate_xkb_symbols_us() -> String {
-    let pairs = non_ascii_vietnamese_pairs();
+/// Ký tự nằm ở phím khác nhau giữa US và UK. Xếp vào các tầng còn trống sau 67 cặp tiếng Việt để phát đúng ở cả hai bố cục.
+const LAYOUT_DEPENDENT_PAIRS: [(char, char); 3] = [('@', '"'), ('#', '~'), ('\\', '|')];
+
+fn high_level_pairs() -> Vec<(char, char)> {
+    let mut pairs = non_ascii_vietnamese_pairs().to_vec();
+    pairs.extend(LAYOUT_DEPENDENT_PAIRS);
+    pairs
+}
+
+/// Nội dung tệp `~/.config/xkb/symbols/<layout>`.
+fn generate_xkb_symbols(layout: &str) -> String {
+    if layout == "gb" {
+        return symbols_file("English (UK)", UK_KEYS);
+    }
+    let keys: String = US_PUNCT_DIGIT_KEYS
+        .iter()
+        .map(|(kname, normal, shifted)| format!("    key <{kname}> {{ [ {normal}, {shifted} ] }};\n"))
+        .collect();
+    symbols_file("English (US)", &keys)
+}
+
+/// Ghép tệp symbols độc lập hoàn toàn (tương thích 100% cả `libxkbcommon` Wayland lẫn `xkbcomp` XWayland).
+fn symbols_file(name: &str, other_keys: &str) -> String {
+    let pairs = high_level_pairs();
     let mut out = String::with_capacity(5600);
     out.push_str(MANAGED_HEADER);
     out.push_str("\ndefault partial alphanumeric_keys modifier_keys\n");
     out.push_str("xkb_symbols \"basic\" {\n");
-    out.push_str("    name[Group1] = \"English (US)\";\n\n");
-
-    for &(kname, normal, shifted) in &US_PUNCT_DIGIT_KEYS {
-        out.push_str(&format!("    key <{kname}> {{ [ {normal}, {shifted} ] }};\n"));
-    }
+    out.push_str(&format!("    name[Group1] = \"{name}\";\n\n"));
+    out.push_str(other_keys);
     out.push('\n');
 
     out.push_str("    key <FK19> {\n");
@@ -168,7 +189,7 @@ pub fn lookup_char_stroke(ch: char) -> Option<XkbKeyStroke> {
         });
     }
 
-    let pairs = non_ascii_vietnamese_pairs();
+    let pairs = high_level_pairs();
     let (pair_idx, upper) = pairs.iter().enumerate().find_map(|(i, &(lo, hi))| {
         if ch == lo {
             Some((i, false))
@@ -203,9 +224,7 @@ fn lookup_ascii_non_alpha(ch: char) -> Option<(u16, bool)> {
         '1' => (2, false),
         '!' => (2, true),
         '2' => (3, false),
-        '@' => (3, true),
         '3' => (4, false),
-        '#' => (4, true),
         '4' => (5, false),
         '$' => (5, true),
         '5' => (6, false),
@@ -231,11 +250,7 @@ fn lookup_ascii_non_alpha(ch: char) -> Option<(u16, bool)> {
         ';' => (39, false),
         ':' => (39, true),
         '\'' => (40, false),
-        '"' => (40, true),
         '`' => (41, false),
-        '~' => (41, true),
-        '\\' => (43, false),
-        '|' => (43, true),
         ',' => (51, false),
         '<' => (51, true),
         '.' => (52, false),
@@ -247,51 +262,77 @@ fn lookup_ascii_non_alpha(ch: char) -> Option<(u16, bool)> {
     Some(pair)
 }
 
-pub fn user_xkb_us_path() -> Option<PathBuf> {
+fn user_xkb_path(layout: &str) -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("xkb/symbols/us"))
+    Some(base.join("xkb/symbols").join(layout))
 }
 
 pub fn is_user_xkb_configured() -> bool {
-    user_xkb_us_path()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .is_some_and(|s| s.starts_with(MANAGED_HEADER))
+    SUPPORTED_LAYOUTS.iter().all(|layout| {
+        user_xkb_path(layout)
+            .and_then(|p| fs::read_to_string(p).ok())
+            .is_some_and(|s| s.starts_with(MANAGED_HEADER))
+    })
 }
 
-/// Ghi `~/.config/xkb/symbols/us` (sao lưu bản cũ nếu người dùng từng tự sửa) và kích hoạt `mutter` + `Xwayland` nạp ngay.
+/// Ghi `~/.config/xkb/symbols/{us,gb}` (sao lưu bản cũ nếu người dùng từng tự sửa) và kích hoạt `mutter` + `Xwayland` nạp ngay.
 pub fn ensure_user_xkb_installed_and_active() -> io::Result<bool> {
-    let Some(path) = user_xkb_us_path() else {
-        return Ok(false);
-    };
-    let expected = generate_xkb_symbols_us();
-    let existing = fs::read_to_string(&path).ok();
-    let mut updated_file = false;
-
-    if existing.as_deref() != Some(expected.as_str()) {
-        if let Some(prev) = &existing
-            && !prev.starts_with("// X-Swiftkey-Managed-XKB:")
-        {
-            let _ = fs::write(path.with_extension("user-backup"), prev);
-        }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("swiftkey.tmp");
-        fs::write(&tmp, expected)?;
-        fs::rename(&tmp, &path)?;
-        updated_file = true;
+    let mut updated = false;
+    let mut root = None;
+    for layout in SUPPORTED_LAYOUTS {
+        let Some(path) = user_xkb_path(layout) else { return Ok(false) };
+        updated |= write_symbols(&path, &generate_xkb_symbols(layout))?;
+        root = path.parent().and_then(Path::parent).map(Path::to_path_buf);
     }
-
     if cfg!(target_os = "linux") {
-        activate_gnome_us_keymap(updated_file);
-        sync_xwayland_keymap(&path);
+        activate_gnome_keymap(updated);
+        if let Some(root) = root {
+            sync_xwayland_keymap(&root);
+        }
     }
-    Ok(updated_file)
+    Ok(updated)
 }
 
-fn activate_gnome_us_keymap(force_reload: bool) {
+fn write_symbols(path: &Path, expected: &str) -> io::Result<bool> {
+    let existing = fs::read_to_string(path).ok();
+    if existing.as_deref() == Some(expected) {
+        return Ok(false);
+    }
+    if let Some(prev) = &existing
+        && !prev.starts_with("// X-Swiftkey-Managed-XKB:")
+    {
+        let _ = fs::write(path.with_extension("user-backup"), prev);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("swiftkey.tmp");
+    fs::write(&tmp, expected)?;
+    fs::rename(&tmp, path)?;
+    Ok(true)
+}
+
+/// Nguồn nhập cần đặt: giữ nguyên khi đã có bố cục hỗ trợ, không thì về `us`.
+fn target_sources(current: &str) -> &str {
+    if SUPPORTED_LAYOUTS.iter().any(|id| current.contains(&format!("('xkb', '{id}')"))) {
+        current
+    } else {
+        "[('xkb', 'us')]"
+    }
+}
+
+fn set_input_source_key(key: &str, value: &str) {
+    let _ = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.input-sources", key, value])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn activate_gnome_keymap(force_reload: bool) {
     let Ok(out) = Command::new("gsettings")
         .args(["get", "org.gnome.desktop.input-sources", "sources"])
         .output()
@@ -301,69 +342,36 @@ fn activate_gnome_us_keymap(force_reload: bool) {
     if !out.status.success() {
         return;
     };
-    let current_sources = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let target_sources = if current_sources.starts_with("[('xkb', 'us')") {
-        current_sources.clone()
-    } else {
-        "[('xkb', 'us')]".to_owned()
-    };
-
+    let current = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let target = target_sources(&current);
+    if !force_reload && target == current {
+        return;
+    }
     if force_reload {
-        // Đổi tạm sang `gb` cả `sources` lẫn `mru-sources` trong 90 ms để `mutter` biên dịch mới `~/.config/xkb/symbols/us`.
+        // Đổi tạm sang danh sách khác trong 90 ms để `mutter` biên dịch lại bố cục từ `~/.config/xkb`.
+        let other = if current == "[('xkb', 'gb')]" { "[('xkb', 'us')]" } else { "[('xkb', 'gb')]" };
         for key in ["sources", "mru-sources"] {
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.input-sources", key, "[('xkb', 'gb')]"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            set_input_source_key(key, other);
         }
         thread::sleep(Duration::from_millis(90));
     }
-
-    if force_reload || target_sources != current_sources {
-        let _ = Command::new("gsettings")
-            .args(["set", "org.gnome.desktop.input-sources", "sources", &target_sources])
+    for key in ["sources", "mru-sources"] {
+        set_input_source_key(key, target);
+    }
+    set_input_source_key("current", "0");
+    if target.starts_with("[('xkb', 'us')") {
+        let _ = Command::new("ibus")
+            .args(["engine", "xkb:us::eng"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     }
-
-    if let Ok(mru_out) = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.input-sources", "mru-sources"])
-        .output()
-    {
-        let mru = String::from_utf8_lossy(&mru_out.stdout);
-        if force_reload || !mru.trim_start().starts_with("[('xkb', 'us')") {
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.input-sources", "mru-sources", &target_sources])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.input-sources", "current", "0"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("ibus")
-                .args(["engine", "xkb:us::eng"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
 }
 
 /// Nạp luôn `~/.config/xkb` vào máy chủ `Xwayland` (`$DISPLAY`) để các app X11 (như Lark) cũng nhận đủ 134 ký tự tiếng Việt.
-fn sync_xwayland_keymap(us_file: & std::path::Path) {
+fn sync_xwayland_keymap(xkb_root: &Path) {
     let Some(display) = env::var_os("DISPLAY").filter(|d| !d.is_empty()) else {
-        return;
-    };
-    let Some(xkb_root) = us_file.parent().and_then(|p| p.parent()) else {
         return;
     };
     let Ok(printed) = Command::new("setxkbmap")
@@ -421,7 +429,7 @@ mod tests {
         assert_eq!(sp.evdev_code, 57);
         assert!(!sp.alphabetic_type);
 
-        let xkb_text = generate_xkb_symbols_us();
+        let xkb_text = generate_xkb_symbols("us");
         assert!(!xkb_text.contains("%S"), "cấm dùng %S vì xkbcomp XWayland không hỗ trợ");
         assert!(xkb_text.contains("EIGHT_LEVEL_ALPHABETIC"));
         assert!(xkb_text.contains("key <FK19>"));
@@ -436,5 +444,27 @@ mod tests {
         for (kname, _, _) in US_PUNCT_DIGIT_KEYS {
             assert!(xkb_text.contains(&format!("key <{kname}>")));
         }
+    }
+
+    #[test]
+    fn uk_layout_has_vietnamese_and_keeps_its_punctuation() {
+        let uk = generate_xkb_symbols("gb");
+        assert!(uk.contains("key <AE02> { [ 2, quotedbl"));
+        assert!(uk.contains("key <AE03> { [ 3, sterling"));
+        let letters = |s: &str| s.lines().filter(|l| l.contains("ALPHABETIC")).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(letters(&uk), letters(&generate_xkb_symbols("us")));
+        for c in "@\"#~\\|".chars() {
+            let stroke = lookup_char_stroke(c).unwrap();
+            assert!(stroke.level3 || stroke.level5, "{c} phải không phụ thuộc bố cục");
+        }
+    }
+
+    #[test]
+    fn keeps_sources_that_already_have_a_supported_layout() {
+        for kept in ["[('xkb', 'us'), ('xkb', 'gb')]", "[('xkb', 'gb')]", "[('xkb', 'de'), ('xkb', 'us')]"] {
+            assert_eq!(target_sources(kept), kept);
+        }
+        assert_eq!(target_sources("[('xkb', 'de')]"), "[('xkb', 'us')]");
+        assert_eq!(target_sources("@a(ss) []"), "[('xkb', 'us')]");
     }
 }

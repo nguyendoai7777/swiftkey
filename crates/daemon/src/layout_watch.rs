@@ -1,5 +1,5 @@
-//! Theo dõi bố cục bàn phím đang dùng của GNOME. Bảng ký tự tiếng Việt chỉ nằm trong bố cục `us`, nên đang ở bố cục
-//! khác (vd English UK) thì phải để phím đi thẳng, nếu không mã phím phát ra thành chữ lung tung.
+//! Theo dõi bố cục bàn phím đang dùng của GNOME. Bảng ký tự tiếng Việt chỉ nằm trong bố cục `us`, `gb`
+//! (`SUPPORTED_LAYOUTS`), nên đang ở bố cục khác (vd tiếng Đức) thì phải để phím đi thẳng, nếu không mã phím phát ra thành chữ lung tung.
 //!
 //! Nguồn chính là extension `swiftkey-focus` (`focus_bus.rs`). `gsettings` chỉ để dự phòng khi extension chưa nạp: GNOME
 //! không ghi `mru-sources` trên máy không có IBus, nên khoá đó có thể đứng yên ở `us` dù đã đổi bố cục.
@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use swiftkey_core::xkb::SUPPORTED_LAYOUTS;
 use tokio::sync::mpsc::UnboundedSender;
 
 const SCHEMA: &str = "org.gnome.desktop.input-sources";
@@ -44,7 +45,7 @@ impl Drop for LayoutWatch {
     }
 }
 
-/// Gửi `true` khi bố cục hiện tại không phải `us`: một lần lúc khởi động, rồi mỗi lần cấu hình nguồn nhập đổi.
+/// Gửi `true` khi bố cục hiện tại không có bảng chữ tiếng Việt: một lần lúc khởi động, rồi mỗi lần cấu hình nguồn nhập đổi.
 pub fn spawn(bridge: BridgeLayout) -> Option<LayoutWatch> {
     let mut child = Command::new("gsettings")
         .args(["monitor", SCHEMA])
@@ -89,7 +90,7 @@ fn is_foreign(mru: &str, sources: &str) -> bool {
 
 fn is_foreign_source(kind: &str, id: &str) -> bool {
     match kind {
-        "xkb" => id != "us",
+        "xkb" => !SUPPORTED_LAYOUTS.contains(&id),
         _ => !id.starts_with("xkb:us::"),
     }
 }
@@ -104,10 +105,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_plain_us_takes_vietnamese() {
+    fn only_us_and_uk_take_vietnamese() {
         let both = "[('xkb', 'us'), ('xkb', 'gb')]";
         assert!(!is_foreign("[('xkb', 'us')]", both));
-        assert!(is_foreign("[('xkb', 'gb'), ('xkb', 'us')]", both));
+        assert!(!is_foreign("[('xkb', 'gb'), ('xkb', 'us')]", both));
+        assert!(is_foreign("[('xkb', 'de'), ('xkb', 'us')]", both));
         assert!(is_foreign("[('xkb', 'us+intl')]", both));
         assert!(!is_foreign("@a(ss) []", both));
         assert!(!is_foreign("", ""));
@@ -119,8 +121,8 @@ mod tests {
         let bridge = BridgeLayout::new(tx);
         bridge.report("", "");
         assert!(!bridge.live.load(Ordering::Acquire));
+        bridge.report("xkb", "de");
         bridge.report("xkb", "gb");
-        bridge.report("xkb", "us");
         assert_eq!((rx.try_recv(), rx.try_recv()), (Ok(true), Ok(false)));
         assert!(bridge.live.load(Ordering::Acquire));
     }

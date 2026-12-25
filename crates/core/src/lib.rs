@@ -10,3 +10,4 @@ pub mod paths;
 pub mod setup;
 pub mod telex;
 pub mod xkb;
+mod xkb_uk;

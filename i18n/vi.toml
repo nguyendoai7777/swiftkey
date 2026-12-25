@@ -11,7 +11,7 @@ toggle_vi = "EN"
 toggle_en = "VI"
 snippets = "Gõ tắt"
 quit = "Thoát"
-foreign_layout = "Bố cục phím khác US"
+foreign_layout = "Bố cục phím khác US, UK"
 
 [window]
 minimize = "Thu nhỏ"
