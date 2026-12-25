@@ -31,7 +31,7 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 
 ## Bản cài Linux (`packaging/linux/`)
 
-`build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Version gói là `<version>+<số commit>` để bản build mới hơn luôn cài đè được. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
+`build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Version gói là `<version>+<số commit>.<lần build>` (vd `0.1.0+24.2`): build lại cùng commit vẫn tăng số, nên bản vừa build luôn cài đè được. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
 
 ## Luật riêng
 

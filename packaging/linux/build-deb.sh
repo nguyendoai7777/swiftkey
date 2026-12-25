@@ -13,11 +13,24 @@ for tool in dpkg-deb dpkg-shlibdeps; do
   command -v "$tool" >/dev/null || { echo "Thiếu $tool: sudo apt-get install dpkg-dev" >&2; exit 1; }
 done
 
-# Số commit nối sau version để mỗi bản build mới hơn đều được coi là bản cập nhật, kể cả khi chưa nâng version.
+# Version gói: `<version>+<số commit>.<lần build>`. Build lại cùng một commit cũng phải ra số lớn hơn, không thì trình cài
+# đặt coi là đã cài rồi. Lần build = số lớn nhất trong các bản đã đóng gói ở thư mục ra và bản đang cài trên máy, cộng 1.
 version="$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml")"
 [ -n "$version" ] || { echo "Không đọc được version trong Cargo.toml" >&2; exit 1; }
 version="$version+$(git -C "$repo" rev-list --count HEAD)"
 arch="$(dpkg --print-architecture)"
+last=0
+while read -r built; do
+  n="${built#"$version".}"
+  if [ "$n" != "$built" ] && [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt "$last" ]; then last="$n"; fi
+done < <(
+  dpkg-query -W -f='${Version}\n' swiftkey 2>/dev/null || true
+  for file in "$out"/swiftkey_*_linux_"$arch"*.deb; do
+    name="${file##*/swiftkey_}"
+    echo "${name%%_linux_*}"
+  done
+)
+version="$version.$((last + 1))"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
