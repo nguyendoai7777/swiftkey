@@ -35,6 +35,8 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 
 Bảng chữ tiếng Việt nằm trong cả `us` lẫn `gb` (`~/.config/xkb/symbols/`, `SUPPORTED_LAYOUTS` ở `core/src/xkb.rs`), nên hai bố cục này gõ được mà không cần biết đang ở bố cục nào; ký tự khác phím giữa US và UK (`@ " # ~ \ |`) phát qua tầng riêng. Bố cục khác nữa (vd tiếng Đức) thì phím đi thẳng: bố cục đang dùng do extension báo (`NotifyLayout` / `GetLayout`); đừng dựa vào `mru-sources` của `gsettings`: GNOME không ghi khoá đó trên máy không có IBus. Sửa `extension.js` thì phải đăng xuất rồi đăng nhập lại GNOME mới nạp bản mới.
 
+Thanh địa chỉ trình duyệt tự điền gợi ý đang bôi đen: `Backspace` đầu chỉ xoá phần đó (`lỗi` thành `loỗi`). Vì vậy ở ô có thể có gợi ý (`may_have_inline_completion`), trước khi xoá lùi thì gõ đè một ký tự `~` rồi xoá cả nó (`EraseStyle::OverCompletion`). Chrome khai ô URL qua text-input nên extension báo được (`NotifyUrlField`); Firefox không khai nên áp cho cả app. Thử lại bằng `gnome-shell --headless` + D-Bus `org.gnome.Mutter.RemoteDesktop` (`NotifyKeyboardKeycode`), không đụng phiên đang dùng.
+
 ## Luật riêng
 
 - Mọi định danh tiếng Anh; chữ hiển thị qua `i18n/{vi,en}.toml` (có test đối chiếu đủ khoá hai bên), viết hoa chữ cái đầu (D-13), không thêm `...` / `…` trên nhãn nút.

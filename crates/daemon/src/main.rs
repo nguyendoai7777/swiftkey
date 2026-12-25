@@ -138,16 +138,16 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
         tray_tx,
     );
 
-    let (layout_tx, mut layout_rx) = unbounded_channel::<bool>();
+    let (event_tx, mut event_rx) = unbounded_channel::<state::BridgeEvent>();
     #[cfg(not(target_os = "linux"))]
-    drop(layout_tx);
+    drop(event_tx);
     #[cfg(target_os = "linux")]
-    let bridge_layout = layout_watch::BridgeLayout::new(layout_tx);
+    let bridge_layout = layout_watch::BridgeLayout::new(event_tx.clone());
 
     #[cfg(target_os = "linux")]
     let (focus_tx, mut focus_rx) = unbounded_channel();
     #[cfg(target_os = "linux")]
-    let dbus_conn = focus_bus::start_focus_bus(focus_tx, bridge_layout.clone()).await;
+    let dbus_conn = focus_bus::start_focus_bus(focus_tx, bridge_layout.clone(), event_tx).await;
     #[cfg(target_os = "linux")]
     let _layout_watch = layout_watch::spawn(bridge_layout);
 
@@ -276,8 +276,8 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                     );
                 }
             }
-            Some(foreign) = layout_rx.recv() => {
-                core.foreign_layout = foreign;
+            Some(event) = event_rx.recv() => {
+                core.apply_bridge_event(event);
                 #[cfg(target_os = "linux")]
                 {
                     hotkey_handle.sync_from_core(&core, false);

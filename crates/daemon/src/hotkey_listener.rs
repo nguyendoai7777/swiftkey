@@ -21,7 +21,7 @@ use crate::evdev_keymap::{
 use crate::evdev_keymap::trace_chord_press;
 use crate::state::DaemonCore;
 use crate::uinput_dev::{
-    EV_KEY, KEY_BACKSPACE, VirtualKeyboard, filter_pointer_buttons_only, query_capslock_led,
+    EV_KEY, EraseStyle, KEY_BACKSPACE, VirtualKeyboard, filter_pointer_buttons_only, query_capslock_led,
     wait_idle_and_grab,
 };
 
@@ -309,7 +309,7 @@ fn process_keyboard_key(
         #[cfg(debug_assertions)]
         trace_chord_press(code, st.matcher.current_mods(), true, expanded.as_ref().map(|(b, _)| *b), pre_lens);
         if let Some((bs, text)) = expanded {
-            vk.emit_telex_transform(bs, &text, st.matcher.phys_mods(), st.capslock, st.cfg.shift_backspace);
+            vk.emit_telex_transform(bs, &text, st.matcher.phys_mods(), st.capslock, erase_style(&st.cfg));
         }
         if !is_modifier_key(code) && val == VAL_PRESS {
             return;
@@ -390,7 +390,7 @@ fn handle_telex_press(st: &mut EngineLoopState, code: u16) {
                     &text,
                     st.matcher.phys_mods(),
                     st.capslock,
-                    st.cfg.shift_backspace,
+                    erase_style(&st.cfg),
                 );
             }
         }
@@ -430,6 +430,16 @@ fn sync_devices(st: &mut EngineLoopState) {
             filter_pointer_buttons_only(&file);
             st.devices.push(OpenedDevice { node, file, kind: DeviceKind::Pointer });
         }
+    }
+}
+
+fn erase_style(cfg: &EngineRuntimeConfig) -> EraseStyle {
+    if cfg.shift_backspace {
+        EraseStyle::ShiftBackspace
+    } else if cfg.inline_completion {
+        EraseStyle::OverCompletion
+    } else {
+        EraseStyle::Backspace
     }
 }
 

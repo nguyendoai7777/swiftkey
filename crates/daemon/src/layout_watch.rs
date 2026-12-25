@@ -12,17 +12,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use swiftkey_core::xkb::SUPPORTED_LAYOUTS;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::state::BridgeEvent;
+
 const SCHEMA: &str = "org.gnome.desktop.input-sources";
 
 /// Đầu gửi bố cục từ extension; đã nhận một lần thì `gsettings` thôi báo.
 #[derive(Clone)]
 pub struct BridgeLayout {
-    tx: UnboundedSender<bool>,
+    tx: UnboundedSender<BridgeEvent>,
     live: Arc<AtomicBool>,
 }
 
 impl BridgeLayout {
-    pub fn new(tx: UnboundedSender<bool>) -> Self {
+    pub fn new(tx: UnboundedSender<BridgeEvent>) -> Self {
         Self { tx, live: Arc::default() }
     }
 
@@ -30,7 +32,7 @@ impl BridgeLayout {
     pub fn report(&self, kind: &str, id: &str) {
         if !kind.is_empty() {
             self.live.store(true, Ordering::Release);
-            let _ = self.tx.send(is_foreign_source(kind, id));
+            let _ = self.tx.send(BridgeEvent::ForeignLayout(is_foreign_source(kind, id)));
         }
     }
 }
@@ -45,7 +47,7 @@ impl Drop for LayoutWatch {
     }
 }
 
-/// Gửi `true` khi bố cục hiện tại không có bảng chữ tiếng Việt: một lần lúc khởi động, rồi mỗi lần cấu hình nguồn nhập đổi.
+/// Gửi `ForeignLayout(true)` khi bố cục hiện tại không có bảng chữ tiếng Việt: một lần lúc khởi động, rồi mỗi lần cấu hình nguồn nhập đổi.
 pub fn spawn(bridge: BridgeLayout) -> Option<LayoutWatch> {
     let mut child = Command::new("gsettings")
         .args(["monitor", SCHEMA])
@@ -62,7 +64,7 @@ pub fn spawn(bridge: BridgeLayout) -> Option<LayoutWatch> {
             loop {
                 let foreign = is_foreign(&get("mru-sources"), &get("sources"));
                 if bridge.live.load(Ordering::Acquire)
-                    || bridge.tx.send(foreign).is_err()
+                    || bridge.tx.send(BridgeEvent::ForeignLayout(foreign)).is_err()
                     || !matches!(lines.next(), Some(Ok(_)))
                 {
                     break;
@@ -123,7 +125,7 @@ mod tests {
         assert!(!bridge.live.load(Ordering::Acquire));
         bridge.report("xkb", "de");
         bridge.report("xkb", "gb");
-        assert_eq!((rx.try_recv(), rx.try_recv()), (Ok(true), Ok(false)));
+        assert_eq!((rx.try_recv(), rx.try_recv()), (Ok(BridgeEvent::ForeignLayout(true)), Ok(BridgeEvent::ForeignLayout(false))));
         assert!(bridge.live.load(Ordering::Acquire));
     }
 }

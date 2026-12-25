@@ -15,6 +15,9 @@ pub struct EngineRuntimeConfig {
     #[cfg(windows)]
     pub accept_remote_input: bool,
     pub shift_backspace: bool,
+    /// Ô có thể đang kèm phần gợi ý bôi đen (thanh địa chỉ trình duyệt).
+    #[cfg(target_os = "linux")]
+    pub inline_completion: bool,
     /// Bố cục phím không phải `us`: phím tắt VI / EN không được bật bỏ dấu.
     #[cfg(target_os = "linux")]
     pub foreign_layout: bool,
@@ -41,6 +44,8 @@ pub fn snapshot_config(core: &DaemonCore, epoch: u64) -> EngineRuntimeConfig {
         #[cfg(windows)]
         accept_remote_input: core.config.accept_remote_input,
         shift_backspace: core.use_shift_backspace(),
+        #[cfg(target_os = "linux")]
+        inline_completion: core.may_have_inline_completion(),
         #[cfg(target_os = "linux")]
         foreign_layout: core.foreign_layout,
         focus_window_key,

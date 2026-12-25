@@ -12,6 +12,8 @@ use swiftkey_core::app_list::{self, FocusApp};
 use swiftkey_core::config::{
     self, Config, FocusContext, RuntimeMode, normalize_app_id, strip_desktop_suffix,
 };
+#[cfg(target_os = "linux")]
+use swiftkey_core::context_guard::{is_chromium_browser, is_firefox_browser};
 use swiftkey_core::i18n::I18n;
 use swiftkey_core::ipc::{DaemonStatus, Request, Response};
 use swiftkey_core::paths::{self, SystemHealth};
@@ -30,6 +32,16 @@ pub struct DaemonCore {
     pub active_tab: usize,
     /// Linux: đang dùng bố cục phím không có bảng chữ tiếng Việt (`layout_watch.rs`) ⇒ phím đi thẳng.
     pub foreign_layout: bool,
+    /// Linux: con trỏ đang ở ô kiểu URL. `None` khi extension bản cũ chưa biết báo.
+    pub url_field: Option<bool>,
+}
+
+/// Tin từ GNOME Shell ngoài chuyện đổi cửa sổ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum BridgeEvent {
+    ForeignLayout(bool),
+    UrlField(bool),
 }
 
 impl DaemonCore {
@@ -52,6 +64,7 @@ impl DaemonCore {
             bridge_connected: false,
             active_tab: 0,
             foreign_layout: false,
+            url_field: None,
         }
     }
 
@@ -92,6 +105,22 @@ impl DaemonCore {
     #[cfg(any(target_os = "linux", windows))]
     pub fn use_shift_backspace(&self) -> bool {
         self.runtime.use_shift_backspace()
+    }
+
+    /// Ô có thể đang kèm phần gợi ý bôi đen (thanh địa chỉ): phải gõ đè lên nó trước khi xoá lùi. Firefox không khai loại ô,
+    /// hoặc extension chưa biết báo, thì coi cả trình duyệt là vậy, vì gõ đè rồi xoá ở ô thường vẫn ra đúng chữ.
+    #[cfg(target_os = "linux")]
+    pub fn may_have_inline_completion(&self) -> bool {
+        let focus = self.runtime.focus();
+        focus.is_some_and(is_firefox_browser)
+            || self.url_field.unwrap_or_else(|| focus.is_some_and(is_chromium_browser))
+    }
+
+    pub fn apply_bridge_event(&mut self, event: BridgeEvent) {
+        match event {
+            BridgeEvent::ForeignLayout(foreign) => self.foreign_layout = foreign,
+            BridgeEvent::UrlField(is_url) => self.url_field = Some(is_url),
+        }
     }
 
     pub fn auto_excluded_label(&self) -> Option<String> {
@@ -274,9 +303,8 @@ fn sync_autostart(enabled: bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn remembers_active_tab_in_daemon_memory() {
-        let mut core = DaemonCore {
+    fn test_core() -> DaemonCore {
+        DaemonCore {
             config: Config::default(),
             i18n: I18n::new(swiftkey_core::config::Language::Vi),
             runtime: RuntimeMode::default(),
@@ -285,8 +313,14 @@ mod tests {
             hotkeys_suspended: false,
             bridge_connected: false,
             foreign_layout: false,
+            url_field: None,
             active_tab: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn remembers_active_tab_in_daemon_memory() {
+        let mut core = test_core();
         assert_eq!(core.status_snapshot().active_tab, 0);
 
         let (resp, effect) = core.handle_request(Request::SetActiveTab { tab: 1 });
@@ -296,5 +330,23 @@ mod tests {
 
         let _ = core.handle_request(Request::SetActiveTab { tab: 99 });
         assert_eq!(core.status_snapshot().active_tab, 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn url_field_from_bridge_wins_over_browser_guess() {
+        let mut core = test_core();
+        let browser = |id: &str| FocusContext { app_id: id.into(), ..FocusContext::default() };
+        core.on_focus(browser("org.gnome.TextEditor.desktop"));
+        assert!(!core.may_have_inline_completion());
+        core.on_focus(browser("google-chrome.desktop"));
+        assert!(core.may_have_inline_completion());
+        core.apply_bridge_event(BridgeEvent::UrlField(false));
+        assert!(!core.may_have_inline_completion());
+        core.on_focus(browser("firefox_firefox.desktop"));
+        assert!(core.may_have_inline_completion());
+        core.on_focus(browser("google-chrome.desktop"));
+        core.apply_bridge_event(BridgeEvent::UrlField(true));
+        assert!(core.may_have_inline_completion());
     }
 }

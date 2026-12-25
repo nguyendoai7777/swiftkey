@@ -72,6 +72,19 @@ struct InputMask {
     codes_ptr: u64,
 }
 
+/// Ký tự gõ đè lên phần gợi ý bôi đen; hầu như không có trong địa chỉ nên không gọi ra gợi ý mới.
+const COMPLETION_FILLER: char = '~';
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EraseStyle {
+    Backspace,
+    /// Họ VS Code / Monaco: `Shift+Backspace` chạy thẳng `CoreEditingCommands.DeleteLeft` đồng bộ trong Renderer thay vì
+    /// bị kẹt ở hook `Backspace` bất đồng bộ của extension.
+    ShiftBackspace,
+    /// Thanh địa chỉ: `Backspace` đầu tiên chỉ xoá phần gợi ý bôi đen (`lỗi` thành `loỗi`), nên gõ đè một ký tự rồi xoá cả nó.
+    OverCompletion,
+}
+
 pub struct VirtualKeyboard {
     file: File,
     virt_down: [bool; 256],
@@ -137,15 +150,14 @@ impl VirtualKeyboard {
     }
 
     /// Xoá lùi `backspaces` ký tự rồi phát chuỗi kết quả `text` (tự động nhả tạm và khôi phục `Ctrl`/`Alt`/`Shift`/`Meta`).
-    /// Khi `shift_backspace = true` (trình soạn thảo họ VS Code / Monaco), phát `Shift+Backspace` để chạy thẳng
-    /// `CoreEditingCommands.DeleteLeft` đồng bộ trong Renderer thay vì bị kẹt ở hook `Backspace` bất đồng bộ của extension.
+    /// Cách xoá theo loại ô: `EraseStyle`.
     pub fn emit_telex_transform(
         &mut self,
         backspaces: u8,
         text: &str,
         phys_mods: HeldPhysMods,
         capslock: bool,
-        shift_backspace: bool,
+        erase: EraseStyle,
     ) {
         // Nhả các phím chữ đang kẹt do gõ lướt (rollover) và tạm nhả toàn bộ phím bổ trợ ảo (như `Ctrl` lúc bấm `Ctrl+F1`)
         // để `Backspace` và chuỗi ký tự không bị biến thành `Ctrl+Backspace` hay phím tắt ứng dụng.
@@ -174,7 +186,7 @@ impl VirtualKeyboard {
 
         let mut queued_events = 0usize;
         if backspaces > 0 {
-            if shift_backspace {
+            if erase == EraseStyle::ShiftBackspace {
                 self.write_key_frame(KEY_LEFTSHIFT, 1);
                 queued_events += 2;
                 thread::sleep(Duration::from_micros(650));
@@ -187,7 +199,14 @@ impl VirtualKeyboard {
                 queued_events += 2;
                 thread::sleep(Duration::from_micros(1200));
             } else {
-                for _ in 0..backspaces {
+                let mut presses = backspaces;
+                if erase == EraseStyle::OverCompletion
+                    && let Some(stroke) = lookup_char_stroke(COMPLETION_FILLER)
+                {
+                    queued_events += self.emit_xkb_stroke(stroke, capslock);
+                    presses = presses.saturating_add(1);
+                }
+                for _ in 0..presses {
                     self.tap_raw_key(KEY_BACKSPACE);
                     queued_events += 4;
                     Self::pace_evdev_ring(&mut queued_events);

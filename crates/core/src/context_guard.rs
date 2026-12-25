@@ -22,6 +22,51 @@ const VSCODE_FAMILY_IDS: &[&str] = &[
     "antigravity",
 ];
 
+const CHROMIUM_BROWSER_IDS: &[&str] = &[
+    "google-chrome",
+    "google-chrome-beta",
+    "google-chrome-unstable",
+    "com.google.chrome",
+    "chromium",
+    "chromium-browser",
+    "org.chromium.chromium",
+    "brave-browser",
+    "com.brave.browser",
+    "microsoft-edge",
+    "com.microsoft.edge",
+    "vivaldi-stable",
+    "com.vivaldi.vivaldi",
+    "opera",
+    "com.opera.opera",
+];
+
+const FIREFOX_BROWSER_IDS: &[&str] = &[
+    "firefox",
+    "firefox_firefox",
+    "firefox-esr",
+    "org.mozilla.firefox",
+    "librewolf",
+    "io.gitlab.librewolf-community",
+    "zen",
+    "app.zen_browser.zen",
+];
+
+/// Trình duyệt họ Chromium: thanh địa chỉ tự điền tiếp phần gợi ý đang bôi đen ngay sau con trỏ.
+pub fn is_chromium_browser(focus: &FocusContext) -> bool {
+    is_any_of(focus, CHROMIUM_BROWSER_IDS)
+}
+
+/// Họ Firefox: thanh địa chỉ cũng tự điền gợi ý nhưng không khai là ô URL.
+pub fn is_firefox_browser(focus: &FocusContext) -> bool {
+    is_any_of(focus, FIREFOX_BROWSER_IDS)
+}
+
+fn is_any_of(focus: &FocusContext, ids: &[&str]) -> bool {
+    [&focus.app_id, &focus.wm_class]
+        .iter()
+        .any(|id| ids.contains(&normalize_app_id(id).as_str()))
+}
+
 const KNOWN_GAME_PREFIXES: &[&str] = &[
     "steam_app_",
     "steam_proton",

@@ -32,6 +32,9 @@ const BRIDGE_IFACE = `
       <arg type="s" direction="out" name="kind"/>
       <arg type="s" direction="out" name="id"/>
     </method>
+    <method name="GetUrlField">
+      <arg type="b" direction="out" name="isUrlField"/>
+    </method>
     <method name="ListWindows">
       <arg type="a(ssss)" direction="out" name="windows"/>
     </method>
@@ -46,6 +49,7 @@ export default class SwiftkeyFocusExtension extends Extension {
         this._trackedWinSig = 0;
         this._x11TextFocus = false;
         this._lastKey = '';
+        this._lastUrlField = null;
 
         this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(BRIDGE_IFACE, this);
         this._dbusImpl.export(Gio.DBus.session, '/com/sandtechs/SwiftkeyBridge');
@@ -202,6 +206,7 @@ export default class SwiftkeyFocusExtension extends Extension {
     }
 
     _pushFocus() {
+        this._pushUrlField();
         const state = this._readFocusV2();
         const key = JSON.stringify(state);
         if (key === this._lastKey) {
@@ -209,6 +214,14 @@ export default class SwiftkeyFocusExtension extends Extension {
         }
         this._lastKey = key;
         this._notify('NotifyFocusV2', new GLib.Variant('(sssbubbbb)', state));
+    }
+
+    _pushUrlField() {
+        const isUrlField = this.GetUrlField();
+        if (isUrlField !== this._lastUrlField) {
+            this._lastUrlField = isUrlField;
+            this._notify('NotifyUrlField', new GLib.Variant('(b)', [isUrlField]));
+        }
     }
 
     _pushLayout() {
@@ -242,6 +255,14 @@ export default class SwiftkeyFocusExtension extends Extension {
     GetLayout() {
         const source = Keyboard.getInputSourceManager().currentSource;
         return source ? [source.type, source.id] : ['', ''];
+    }
+
+    /** Con trỏ đang ở ô kiểu URL (thanh địa chỉ của Chrome). */
+    GetUrlField() {
+        const im = Main.inputMethod;
+        return Boolean(
+            im && im.currentFocus !== null && im.contentPurpose === Clutter.InputContentPurpose.URL,
+        );
     }
 
     ListWindows() {
