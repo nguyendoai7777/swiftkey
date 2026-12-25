@@ -6,6 +6,7 @@ import Shell from 'gi://Shell';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
 const BRIDGE_IFACE = `
 <node>
@@ -26,6 +27,10 @@ const BRIDGE_IFACE = `
       <arg type="b" direction="out" name="hasTextFocus"/>
       <arg type="b" direction="out" name="isPassword"/>
       <arg type="b" direction="out" name="isFullscreen"/>
+    </method>
+    <method name="GetLayout">
+      <arg type="s" direction="out" name="kind"/>
+      <arg type="s" direction="out" name="id"/>
     </method>
     <method name="ListWindows">
       <arg type="a(ssss)" direction="out" name="windows"/>
@@ -101,8 +106,15 @@ export default class SwiftkeyFocusExtension extends Extension {
             ]);
         }
 
+        const sources = Keyboard.getInputSourceManager();
+        this._signals.push([
+            sources,
+            sources.connect('current-source-changed', () => this._pushLayout()),
+        ]);
+
         this._watchFocusedWindow(global.display.focus_window);
         this._pushFocus();
+        this._pushLayout();
     }
 
     disable() {
@@ -196,12 +208,20 @@ export default class SwiftkeyFocusExtension extends Extension {
             return;
         }
         this._lastKey = key;
+        this._notify('NotifyFocusV2', new GLib.Variant('(sssbubbbb)', state));
+    }
+
+    _pushLayout() {
+        this._notify('NotifyLayout', new GLib.Variant('(ss)', this.GetLayout()));
+    }
+
+    _notify(method, args) {
         Gio.DBus.session.call(
             'com.sandtechs.Swiftkey',
             '/com/sandtechs/SwiftkeyFocus',
             'com.sandtechs.SwiftkeyFocus',
-            'NotifyFocusV2',
-            new GLib.Variant('(sssbubbbb)', state),
+            method,
+            args,
             null,
             Gio.DBusCallFlags.NO_AUTO_START,
             500,
@@ -217,6 +237,11 @@ export default class SwiftkeyFocusExtension extends Extension {
 
     GetStateV2() {
         return this._readFocusV2();
+    }
+
+    GetLayout() {
+        const source = Keyboard.getInputSourceManager().currentSource;
+        return source ? [source.type, source.id] : ['', ''];
     }
 
     ListWindows() {

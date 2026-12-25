@@ -138,21 +138,23 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
         tray_tx,
     );
 
+    let (layout_tx, mut layout_rx) = unbounded_channel::<bool>();
+    #[cfg(not(target_os = "linux"))]
+    drop(layout_tx);
+    #[cfg(target_os = "linux")]
+    let bridge_layout = layout_watch::BridgeLayout::new(layout_tx);
+
     #[cfg(target_os = "linux")]
     let (focus_tx, mut focus_rx) = unbounded_channel();
     #[cfg(target_os = "linux")]
-    let dbus_conn = focus_bus::start_focus_bus(focus_tx).await;
+    let dbus_conn = focus_bus::start_focus_bus(focus_tx, bridge_layout.clone()).await;
+    #[cfg(target_os = "linux")]
+    let _layout_watch = layout_watch::spawn(bridge_layout);
 
     #[cfg(target_os = "linux")]
     let (hk_tx, mut hk_rx) = unbounded_channel();
     #[cfg(target_os = "linux")]
     let mut hotkey_handle = hotkey_listener::HotkeyHandle::spawn(&core, hk_tx);
-
-    let (layout_tx, mut layout_rx) = unbounded_channel::<bool>();
-    #[cfg(target_os = "linux")]
-    let _layout_watch = layout_watch::spawn(layout_tx);
-    #[cfg(not(target_os = "linux"))]
-    drop(layout_tx);
 
     // Nếu máy còn thiếu quyền thiết bị (/dev/uinput / /dev/input), tự bật cửa sổ thiết lập kể cả khi chạy --autostart.
     let needs_setup = SystemHealth::probe(core.bridge_connected).needs_onboarding();

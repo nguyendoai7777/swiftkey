@@ -1,12 +1,38 @@
 //! Theo dõi bố cục bàn phím đang dùng của GNOME. Bảng ký tự tiếng Việt chỉ nằm trong bố cục `us`, nên đang ở bố cục
 //! khác (vd English UK) thì phải để phím đi thẳng, nếu không mã phím phát ra thành chữ lung tung.
+//!
+//! Nguồn chính là extension `swiftkey-focus` (`focus_bus.rs`). `gsettings` chỉ để dự phòng khi extension chưa nạp: GNOME
+//! không ghi `mru-sources` trên máy không có IBus, nên khoá đó có thể đứng yên ở `us` dù đã đổi bố cục.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc::UnboundedSender;
 
 const SCHEMA: &str = "org.gnome.desktop.input-sources";
+
+/// Đầu gửi bố cục từ extension; đã nhận một lần thì `gsettings` thôi báo.
+#[derive(Clone)]
+pub struct BridgeLayout {
+    tx: UnboundedSender<bool>,
+    live: Arc<AtomicBool>,
+}
+
+impl BridgeLayout {
+    pub fn new(tx: UnboundedSender<bool>) -> Self {
+        Self { tx, live: Arc::default() }
+    }
+
+    /// `kind` / `id` như trong `sources` của GNOME (`xkb`, `gb`); rỗng khi GNOME Shell chưa nạp xong.
+    pub fn report(&self, kind: &str, id: &str) {
+        if !kind.is_empty() {
+            self.live.store(true, Ordering::Release);
+            let _ = self.tx.send(is_foreign_source(kind, id));
+        }
+    }
+}
 
 /// Giữ tiến trình `gsettings monitor`; thả là dừng.
 pub struct LayoutWatch(Child);
@@ -19,7 +45,7 @@ impl Drop for LayoutWatch {
 }
 
 /// Gửi `true` khi bố cục hiện tại không phải `us`: một lần lúc khởi động, rồi mỗi lần cấu hình nguồn nhập đổi.
-pub fn spawn(tx: UnboundedSender<bool>) -> Option<LayoutWatch> {
+pub fn spawn(bridge: BridgeLayout) -> Option<LayoutWatch> {
     let mut child = Command::new("gsettings")
         .args(["monitor", SCHEMA])
         .stdin(Stdio::null())
@@ -32,8 +58,12 @@ pub fn spawn(tx: UnboundedSender<bool>) -> Option<LayoutWatch> {
         .name("swiftkey-layout".into())
         .spawn(move || {
             let mut lines = BufReader::new(out).lines();
-            while tx.send(is_foreign(&get("mru-sources"), &get("sources"))).is_ok() {
-                if !matches!(lines.next(), Some(Ok(_))) {
+            loop {
+                let foreign = is_foreign(&get("mru-sources"), &get("sources"));
+                if bridge.live.load(Ordering::Acquire)
+                    || bridge.tx.send(foreign).is_err()
+                    || !matches!(lines.next(), Some(Ok(_)))
+                {
                     break;
                 }
             }
@@ -52,9 +82,12 @@ fn get(key: &str) -> String {
 
 /// Nguồn đang dùng là phần tử đầu của `mru-sources` (chưa có thì của `sources`). Không đọc được thì coi là `us`.
 fn is_foreign(mru: &str, sources: &str) -> bool {
-    let Some((kind, id)) = first_source(mru).or_else(|| first_source(sources)) else {
-        return false;
-    };
+    first_source(mru)
+        .or_else(|| first_source(sources))
+        .is_some_and(|(kind, id)| is_foreign_source(kind, id))
+}
+
+fn is_foreign_source(kind: &str, id: &str) -> bool {
     match kind {
         "xkb" => id != "us",
         _ => !id.starts_with("xkb:us::"),
@@ -78,5 +111,17 @@ mod tests {
         assert!(is_foreign("[('xkb', 'us+intl')]", both));
         assert!(!is_foreign("@a(ss) []", both));
         assert!(!is_foreign("", ""));
+    }
+
+    #[test]
+    fn bridge_layout_wins_over_gsettings() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let bridge = BridgeLayout::new(tx);
+        bridge.report("", "");
+        assert!(!bridge.live.load(Ordering::Acquire));
+        bridge.report("xkb", "gb");
+        bridge.report("xkb", "us");
+        assert_eq!((rx.try_recv(), rx.try_recv()), (Ok(true), Ok(false)));
+        assert!(bridge.live.load(Ordering::Acquire));
     }
 }

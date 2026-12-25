@@ -4,6 +4,8 @@ use swiftkey_core::app_list::FocusApp;
 use swiftkey_core::config::FocusContext;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::layout_watch::BridgeLayout;
+
 const DAEMON_BUS_NAME: &str = "com.sandtechs.Swiftkey";
 const DAEMON_FOCUS_PATH: &str = "/com/sandtechs/SwiftkeyFocus";
 const BRIDGE_BUS_NAME: &str = "com.sandtechs.SwiftkeyBridge";
@@ -12,10 +14,15 @@ const BRIDGE_IFACE: &str = "com.sandtechs.SwiftkeyBridge";
 
 struct FocusReceiver {
     focus_tx: UnboundedSender<FocusContext>,
+    layout: BridgeLayout,
 }
 
 #[zbus::interface(name = "com.sandtechs.SwiftkeyFocus")]
 impl FocusReceiver {
+    fn notify_layout(&self, kind: String, id: String) {
+        self.layout.report(&kind, &id);
+    }
+
     fn notify_focus(&self, app_id: String, wm_class: String, title: String, is_overview: bool) {
         let _ = self.focus_tx.send(FocusContext {
             app_id,
@@ -56,16 +63,24 @@ impl FocusReceiver {
 
 pub async fn start_focus_bus(
     focus_tx: UnboundedSender<FocusContext>,
+    layout: BridgeLayout,
 ) -> Option<zbus::Connection> {
     let conn = zbus::Connection::session().await.ok()?;
     conn.object_server()
-        .at(DAEMON_FOCUS_PATH, FocusReceiver { focus_tx: focus_tx.clone() })
+        .at(DAEMON_FOCUS_PATH, FocusReceiver { focus_tx: focus_tx.clone(), layout: layout.clone() })
         .await
         .ok()?;
     let _ = conn.request_name(DAEMON_BUS_NAME).await;
 
     if let Some(initial) = query_initial_focus(&conn).await {
         let _ = focus_tx.send(initial);
+    }
+    // Extension bản cũ (chưa đăng nhập lại sau khi cập nhật) không có `GetLayout`.
+    if let Ok(reply) =
+        conn.call_method(Some(BRIDGE_BUS_NAME), BRIDGE_PATH, Some(BRIDGE_IFACE), "GetLayout", &()).await
+        && let Ok((kind, id)) = reply.body().deserialize::<(String, String)>()
+    {
+        layout.report(&kind, &id);
     }
     Some(conn)
 }
