@@ -33,6 +33,7 @@ pub struct DaemonCore {
     /// Linux: đang dùng bố cục phím không có bảng chữ tiếng Việt (`layout_watch.rs`) ⇒ phím đi thẳng.
     pub foreign_layout: bool,
     /// Linux: con trỏ đang ở ô kiểu URL. `None` khi extension bản cũ chưa biết báo.
+    #[cfg(target_os = "linux")]
     pub url_field: Option<bool>,
 }
 
@@ -64,6 +65,7 @@ impl DaemonCore {
             bridge_connected: false,
             active_tab: 0,
             foreign_layout: false,
+            #[cfg(target_os = "linux")]
             url_field: None,
         }
     }
@@ -116,10 +118,14 @@ impl DaemonCore {
             || self.url_field.unwrap_or_else(|| focus.is_some_and(is_chromium_browser))
     }
 
+    #[cfg(unix)]
     pub fn apply_bridge_event(&mut self, event: BridgeEvent) {
         match event {
             BridgeEvent::ForeignLayout(foreign) => self.foreign_layout = foreign,
+            #[cfg(target_os = "linux")]
             BridgeEvent::UrlField(is_url) => self.url_field = Some(is_url),
+            #[cfg(not(target_os = "linux"))]
+            BridgeEvent::UrlField(_) => {}
         }
     }
 
@@ -313,6 +319,7 @@ mod tests {
             hotkeys_suspended: false,
             bridge_connected: false,
             foreign_layout: false,
+            #[cfg(target_os = "linux")]
             url_field: None,
             active_tab: 0,
         }
