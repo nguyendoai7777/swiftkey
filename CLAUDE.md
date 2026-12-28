@@ -31,7 +31,7 @@ Daemon riêng cho Windows, dùng chung lõi Telex, `state.rs`, `engine_config.rs
 
 ## Bản cài Linux (`packaging/linux/`)
 
-`build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Version gói là `<version>+<số commit>.<lần build>` (vd `0.1.0+24.2`): build lại cùng commit vẫn tăng số, nên bản vừa build luôn cài đè được. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
+`build-deb.sh` đóng `/usr/bin/{swiftkey,swiftkey-ui}`, mục menu `swiftkey.desktop` (`swiftkey --replace`: bấm icon là bản vừa cài thay daemon cũ), icon, GNOME Focus Bridge ở `/usr/share/swiftkey/` và trang giấy phép. Tên tệp cố định `swiftkey_<version>_linux_<arch>.deb`, build lại thì ghi đè; version bên trong gói là `<version>+dev<mốc giờ>` (đúng tag `v<version>` thì trần), nên bản vừa build luôn cài đè được như fastcast. Quyền thiết bị do app xin lúc chạy (`setup.rs`), gói không tự cấp.
 
 Bảng chữ tiếng Việt nằm trong cả `us` lẫn `gb` (`~/.config/xkb/symbols/`, `SUPPORTED_LAYOUTS` ở `core/src/xkb.rs`), nên hai bố cục này gõ được mà không cần biết đang ở bố cục nào; ký tự khác phím giữa US và UK (`@ " # ~ \ |`) phát qua tầng riêng. Bố cục khác nữa (vd tiếng Đức) thì phím đi thẳng: bố cục đang dùng do extension báo (`NotifyLayout` / `GetLayout`); đừng dựa vào `mru-sources` của `gsettings`: GNOME không ghi khoá đó trên máy không có IBus. Sửa `extension.js` thì phải đăng xuất rồi đăng nhập lại GNOME mới nạp bản mới.
 

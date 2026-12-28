@@ -13,24 +13,16 @@ for tool in dpkg-deb dpkg-shlibdeps; do
   command -v "$tool" >/dev/null || { echo "Thiếu $tool: sudo apt-get install dpkg-dev" >&2; exit 1; }
 done
 
-# Version gói: `<version>+<số commit>.<lần build>`. Build lại cùng một commit cũng phải ra số lớn hơn, không thì trình cài
-# đặt coi là đã cài rồi. Lần build = số lớn nhất trong các bản đã đóng gói ở thư mục ra và bản đang cài trên máy, cộng 1.
+# Tên tệp chỉ mang `<version>`, build lại thì ghi đè; trình cài đặt so version BÊN TRONG gói nên version đó phải lớn dần.
+# Bản dựng ngoài tag `v<version>` (hoặc cây còn sửa) kèm `+dev<mốc giờ>`, cùng cách với fastcast: xếp sau bản đủ cùng số và
+# sau các bản `+<số commit>.<lần build>` cũ, trước bản nâng số kế tiếp của `tag.sh`.
 version="$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml")"
 [ -n "$version" ] || { echo "Không đọc được version trong Cargo.toml" >&2; exit 1; }
-version="$version+$(git -C "$repo" rev-list --count HEAD)"
+pkg_version="$version"
+if [ "$(git -C "$repo" tag --points-at HEAD)" != "v$version" ] || [ -n "$(git -C "$repo" status --porcelain)" ]; then
+  pkg_version="$version+dev$(date +%Y%m%d%H%M%S)"
+fi
 arch="$(dpkg --print-architecture)"
-last=0
-while read -r built; do
-  n="${built#"$version".}"
-  if [ "$n" != "$built" ] && [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt "$last" ]; then last="$n"; fi
-done < <(
-  dpkg-query -W -f='${Version}\n' swiftkey 2>/dev/null || true
-  for file in "$out"/swiftkey_*_linux_"$arch"*.deb; do
-    name="${file##*/swiftkey_}"
-    echo "${name%%_linux_*}"
-  done
-)
-version="$version.$((last + 1))"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -72,7 +64,7 @@ linked="$(sed -n 's/^shlibs:Depends=//p' "$work/shlibs")"
 chmod -R u=rwX,go=rX "$pkg"
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: swiftkey
-Version: $version
+Version: $pkg_version
 Section: utils
 Priority: optional
 Architecture: $arch
@@ -89,4 +81,4 @@ mkdir -p "$out"
 deb="swiftkey_${version}_linux_${arch}${suffix}.deb"
 dpkg-deb --root-owner-group --build "$pkg" "$out/$deb" >/dev/null
 (cd "$out" && sha256sum "$deb" > "$deb.sha256")
-echo "Đã đóng gói $out/$deb"
+echo "Đã đóng gói $out/$deb (version $pkg_version)"
