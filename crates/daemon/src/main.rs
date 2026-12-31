@@ -277,6 +277,11 @@ async fn run_daemon(sock: std::path::PathBuf, open_ui_on_start: bool, initial_ta
                 }
             }
             Some(event) = event_rx.recv() => {
+                #[cfg(target_os = "linux")]
+                if let state::BridgeEvent::Caret { before, after } = event {
+                    hotkey_handle.report_caret(before, after);
+                    continue;
+                }
                 core.apply_bridge_event(event);
                 #[cfg(target_os = "linux")]
                 {

@@ -37,6 +37,8 @@ Bảng chữ tiếng Việt nằm trong cả `us` lẫn `gb` (`~/.config/xkb/sym
 
 Thanh địa chỉ trình duyệt tự điền gợi ý đang bôi đen: `Backspace` đầu chỉ xoá phần đó (`lỗi` thành `loỗi`). Vì vậy ở ô có thể có gợi ý (`may_have_inline_completion`), trước khi xoá lùi thì gõ đè một ký tự `~` rồi xoá cả nó (`EraseStyle::OverCompletion`). Chrome khai ô URL qua text-input nên extension báo được (`NotifyUrlField`); Firefox không khai nên áp cho cả app. Thử lại bằng `gnome-shell --headless` + D-Bus `org.gnome.Mutter.RemoteDesktop` (`NotifyKeyboardKeycode`), không đụng phiên đang dùng.
 
+Bỏ dấu cho từ cũ khi con trỏ quay về cuối từ (`nhanh|` + `s` ⇒ `nhánh`), lõi ở `core/src/telex/caret.rs`, hai nguồn vị trí: (1) đếm phím `←` `→`, `Ctrl` + mũi tên trên câu vừa gõ, chạy ở mọi app kể cả X11 (Lark); (2) app báo chữ quanh con trỏ (text-input ⇒ extension `NotifyCaret`: chỉ phần chữ liền bên trái và một ký tự bên phải, bỏ ô mật khẩu), được cả bấm chuột. Báo cáo tới trễ hơn phím gõ nên chỉ nhận khi `caret_moved` (con trỏ vừa dời, chưa gõ gì). Không rõ vị trí thì `clear`: xoá lùi nhầm chỗ tệ hơn là không bỏ dấu. Windows chưa nối phần này.
+
 ## Luật riêng
 
 - Mọi định danh tiếng Anh; chữ hiển thị qua `i18n/{vi,en}.toml` (có test đối chiếu đủ khoá hai bên), viết hoa chữ cái đầu (D-13), không thêm `...` / `…` trên nhãn nút.

@@ -8,6 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::thread;
 use std::time::Duration;
 
+use crate::engine_config::EngineRuntimeConfig;
 use swiftkey_core::xkb::{
     EVDEV_KEY_F19_LVL3, EVDEV_KEY_F24_LVL5, XkbKeyStroke, lookup_char_stroke,
 };
@@ -83,6 +84,16 @@ pub enum EraseStyle {
     ShiftBackspace,
     /// Thanh địa chỉ: `Backspace` đầu tiên chỉ xoá phần gợi ý bôi đen (`lỗi` thành `loỗi`), nên gõ đè một ký tự rồi xoá cả nó.
     OverCompletion,
+}
+
+pub fn erase_style(cfg: &EngineRuntimeConfig) -> EraseStyle {
+    if cfg.shift_backspace {
+        EraseStyle::ShiftBackspace
+    } else if cfg.inline_completion {
+        EraseStyle::OverCompletion
+    } else {
+        EraseStyle::Backspace
+    }
 }
 
 pub struct VirtualKeyboard {

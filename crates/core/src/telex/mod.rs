@@ -1,6 +1,7 @@
 //! Máy trạng thái bộ gõ Telex thuần viết từ con số 0 (S-1): không vùng đệm gạch chân (`preedit`),
 //! chỉ xuất lệnh xoá lùi tối thiểu `(backspaces, replacement)` khi âm tiết thực sự biến đổi.
 
+mod caret;
 pub(crate) mod english_guard;
 mod pending;
 pub mod syllable;
@@ -33,6 +34,10 @@ pub struct TelexEngine {
     /// Đuôi dòng văn bản đang gõ trên màn hình (tối đa 64 ký tự) để `Ctrl+F1` luôn bung được từ gõ tắt
     /// kể cả sau khi nghỉ tay lâu, đổi `VI/EN`, gõ sau dấu câu `,` hoặc lỡ bấm `Space` rồi `Backspace` lùi lại.
     line_tail: Vec<char>,
+    /// Chữ đã biết ở bên phải con trỏ, phần tử cuối nằm sát con trỏ (`caret.rs`).
+    line_after: Vec<char>,
+    /// Từ hiện tại vừa được nhận lại vì con trỏ quay về, chưa gõ thêm gì ⇒ nghỉ tay lâu cũng không khoá.
+    recalled: bool,
     /// Đã chủ động hoàn tác trong từ hiện tại (vd `ooo` → `oo`) hoặc tự khôi phục tiếng Anh ⇒ tạm khoá tới khi xoá lùi về tiền tố hợp lệ.
     locked_raw: bool,
     /// Token hiện tại là URL / đường dẫn / email (`/`, `:`, `@`, `.com`) ⇒ khoá biến đổi tới khi gặp khoảng trắng hoặc xoá hết phần đuôi URL.
@@ -55,16 +60,17 @@ impl TelexEngine {
         (self.displayed.len(), self.line_tail.len())
     }
 
-    /// Xoá sạch toàn bộ trạng thái âm tiết và đuôi dòng (khi nhấn `Enter`, `Tab`, phím điều hướng, click chuột hoặc đổi cửa sổ).
+    /// Xoá sạch toàn bộ trạng thái âm tiết và đuôi dòng (khi nhấn `Enter`, `Tab`, click chuột, đổi cửa sổ hoặc không rõ con trỏ ở đâu).
     pub fn clear(&mut self) {
         self.clear_syllable();
         self.line_tail.clear();
+        self.line_after.clear();
     }
 
     /// Chỉ khoá ghép dấu Telex của âm tiết cũ (khi nghỉ tay > 3,5 giây hoặc đảo trạng thái trong cùng cửa sổ) nhưng GIỮ NGUYÊN
     /// bộ đệm từ để `Ctrl+F1` vẫn bung gõ tắt bình thường.
     pub fn lock_stale_syllable(&mut self) {
-        if !self.displayed.is_empty() {
+        if !self.displayed.is_empty() && !self.recalled {
             self.locked_raw = true;
         }
     }
@@ -73,6 +79,7 @@ impl TelexEngine {
         self.displayed.clear();
         self.raw_keys.clear();
         self.locked_raw = false;
+        self.recalled = false;
         self.url_bypass = false;
         self.url_tail_len = 0;
     }
@@ -96,6 +103,7 @@ impl TelexEngine {
 
     /// Cập nhật bộ đệm khi người dùng bấm phím `Backspace`; tự mở khoá lại Telex nếu phần chữ còn lại là âm tiết / phụ âm đầu tiếng Việt hợp lệ.
     pub fn on_backspace(&mut self) {
+        self.recalled = false;
         self.line_tail.pop();
         if self.url_bypass {
             self.url_tail_len = self.url_tail_len.saturating_sub(1);
@@ -189,6 +197,7 @@ impl TelexEngine {
     /// Đưa một ký tự vừa gõ vào máy trạng thái Telex.
     pub fn feed_char(&mut self, ch: char, cfg: &TelexConfig) -> TelexOutput {
         self.jz_onset = cfg.allow_jz_onset;
+        self.recalled = false;
         if matches!(ch, '\n' | '\r' | '\t') {
             self.clear();
             return TelexOutput::PassThrough;

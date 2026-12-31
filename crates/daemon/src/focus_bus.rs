@@ -25,6 +25,10 @@ impl FocusReceiver {
         let _ = self.event_tx.send(BridgeEvent::UrlField(is_url_field));
     }
 
+    fn notify_caret(&self, before: String, after: String) {
+        let _ = self.event_tx.send(BridgeEvent::Caret { before, after });
+    }
+
     fn notify_layout(&self, kind: String, id: String) {
         self.layout.report(&kind, &id);
     }

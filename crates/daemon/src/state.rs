@@ -38,11 +38,14 @@ pub struct DaemonCore {
 }
 
 /// Tin từ GNOME Shell ngoài chuyện đổi cửa sổ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum BridgeEvent {
     ForeignLayout(bool),
     UrlField(bool),
+    /// Chữ sát hai bên con trỏ, sau khi con trỏ dời hoặc chữ đổi.
+    #[cfg(target_os = "linux")]
+    Caret { before: String, after: String },
 }
 
 impl DaemonCore {
@@ -126,6 +129,9 @@ impl DaemonCore {
             BridgeEvent::UrlField(is_url) => self.url_field = Some(is_url),
             #[cfg(not(target_os = "linux"))]
             BridgeEvent::UrlField(_) => {}
+            // Đi thẳng sang luồng bàn phím (`HotkeyHandle::report_caret`).
+            #[cfg(target_os = "linux")]
+            BridgeEvent::Caret { .. } => {}
         }
     }
 

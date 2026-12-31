@@ -28,6 +28,12 @@ pub const KEY_RIGHTALT: u16 = 100;
 pub const KEY_LEFTMETA: u16 = 125;
 pub const KEY_RIGHTMETA: u16 = 126;
 pub const KEY_CAPSLOCK: u16 = 58;
+#[cfg(target_os = "linux")]
+pub const KEY_LEFT: u16 = 105;
+#[cfg(target_os = "linux")]
+pub const KEY_RIGHT: u16 = 106;
+#[cfg(target_os = "linux")]
+pub const KEY_END: u16 = 107;
 
 pub const fn is_modifier_key(code: u16) -> bool {
     matches!(

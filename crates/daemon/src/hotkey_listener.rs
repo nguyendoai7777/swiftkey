@@ -14,14 +14,14 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::engine_config::{EngineRuntimeConfig, snapshot_config};
 use crate::evdev_keymap::{
-    HotkeyMatcher, KEY_CAPSLOCK, KeyActivityGuard, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
+    HotkeyMatcher, KEY_CAPSLOCK, KEY_END, KEY_LEFT, KEY_RIGHT, KeyActivityGuard, VAL_PRESS, VAL_RELEASE, VAL_REPEAT,
     decode_input_event, discover_input_candidates, evdev_to_ascii, is_modifier_key,
 };
 #[cfg(debug_assertions)]
 use crate::evdev_keymap::trace_chord_press;
 use crate::state::DaemonCore;
 use crate::uinput_dev::{
-    EV_KEY, EraseStyle, KEY_BACKSPACE, VirtualKeyboard, filter_pointer_buttons_only, query_capslock_led,
+    EV_KEY, KEY_BACKSPACE, VirtualKeyboard, erase_style, filter_pointer_buttons_only, query_capslock_led,
     wait_idle_and_grab,
 };
 
@@ -32,6 +32,7 @@ const INPUT_EVENT_SIZE: usize = 16;
 
 enum InputCommand {
     Update(EngineRuntimeConfig),
+    Caret { before: String, after: String },
     Shutdown,
 }
 
@@ -78,6 +79,11 @@ impl HotkeyHandle {
         }
     }
 
+    pub fn report_caret(&self, before: String, after: String) {
+        let _ = self.cmd_tx.send(InputCommand::Caret { before, after });
+        poke_pipe(&self.wake_write);
+    }
+
     pub fn shutdown(&mut self) {
         let _ = self.cmd_tx.send(InputCommand::Shutdown);
         poke_pipe(&self.wake_write);
@@ -101,7 +107,19 @@ struct EngineLoopState {
     activity: KeyActivityGuard,
     telex: TelexEngine,
     capslock: bool,
+    /// Con trỏ vừa dời và chưa gõ gì thêm ⇒ được nhận báo cáo chữ quanh con trỏ của app.
+    caret_moved: bool,
+    /// Vừa bấm `End`: bên phải chắc chắn hết chữ, dù app còn báo đuôi cũ của dòng trước (VS Code).
+    at_line_end: bool,
     cfg: EngineRuntimeConfig,
+}
+
+impl EngineLoopState {
+    fn forget_text(&mut self) {
+        self.telex.clear();
+        self.at_line_end = false;
+        self.caret_moved = true;
+    }
 }
 
 fn run_input_thread(
@@ -118,6 +136,8 @@ fn run_input_thread(
         activity: KeyActivityGuard::default(),
         telex: TelexEngine::new(),
         capslock: false,
+        caret_moved: true,
+        at_line_end: false,
         cfg: init_cfg,
     };
     sync_devices(&mut st);
@@ -210,9 +230,14 @@ fn drain_commands(
         match cmd_rx.try_recv() {
             Ok(InputCommand::Shutdown) | Err(std_mpsc::TryRecvError::Disconnected) => return false,
             Err(std_mpsc::TryRecvError::Empty) => return true,
+            Ok(InputCommand::Caret { before, after }) => {
+                if st.caret_moved {
+                    st.telex.adopt_context(&before, if st.at_line_end { "" } else { &after });
+                }
+            }
             Ok(InputCommand::Update(next)) => {
                 if next.focus_window_key != st.cfg.focus_window_key || next.suspended {
-                    st.telex.clear();
+                    st.forget_text();
                 } else if next.effective_vi != st.cfg.effective_vi || next.telex != st.cfg.telex {
                     st.telex.lock_stale_syllable();
                 }
@@ -254,7 +279,7 @@ fn read_and_process_device(
                     match kind {
                         DeviceKind::Pointer => {
                             if (272..=279).contains(&code) && val == VAL_PRESS {
-                                st.telex.clear();
+                                st.forget_text();
                             }
                         }
                         DeviceKind::Keyboard { grabbed } => {
@@ -328,12 +353,13 @@ fn process_keyboard_key(
         if is_modifier_key(code) || code == KEY_CAPSLOCK {
             return;
         }
+        // App tự đếm nhịp lặp khi giữ phím mũi tên, không khớp số lần nhân báo ⇒ đừng tính vị trí theo đó.
+        vk.forward_key(code, VAL_REPEAT);
         if code == KEY_BACKSPACE {
             st.telex.on_backspace();
         } else {
-            st.telex.clear();
+            st.forget_text();
         }
-        vk.forward_key(code, VAL_REPEAT);
         return;
     }
     if val == VAL_PRESS {
@@ -342,6 +368,9 @@ fn process_keyboard_key(
 }
 
 fn handle_telex_press(st: &mut EngineLoopState, code: u16) {
+    if !is_modifier_key(code) {
+        st.at_line_end = code == KEY_END;
+    }
     let Some(vk) = st.virtual_kb.as_mut() else { return };
     let disp = st.activity.on_press(code, Instant::now());
     if disp.expired_stale {
@@ -356,11 +385,29 @@ fn handle_telex_press(st: &mut EngineLoopState, code: u16) {
     let mods = st.matcher.current_mods();
     if st.cfg.suspended || mods.ctrl || mods.alt || mods.meta {
         if (mods.ctrl || mods.alt || mods.meta) && !is_modifier_key(code) {
-            st.telex.clear();
+            let only_ctrl = mods.ctrl && !(mods.alt || mods.meta || mods.shift || st.cfg.suspended);
+            match code {
+                KEY_LEFT if only_ctrl => st.telex.move_word_left(),
+                KEY_RIGHT if only_ctrl => st.telex.move_word_right(),
+                _ => st.telex.clear(),
+            }
+            st.caret_moved = true;
             vk.ensure_phys_mods(st.matcher.phys_mods());
         }
         vk.forward_key(code, VAL_PRESS);
         return;
+    }
+
+    if matches!(code, KEY_LEFT | KEY_RIGHT) && !mods.shift {
+        if code == KEY_LEFT { st.telex.move_left() } else { st.telex.move_right() }
+        st.caret_moved = true;
+        vk.forward_key(code, VAL_PRESS);
+        return;
+    }
+    if !is_modifier_key(code) && code != KEY_CAPSLOCK {
+        // `Enter`, `Tab` có thể đưa con trỏ sang ô khác nên không tính là gõ chữ.
+        let typed = evdev_to_ascii(code, mods.shift, st.capslock).is_some_and(|c| !c.is_control());
+        st.caret_moved = !typed && code != KEY_BACKSPACE;
     }
 
     if !st.cfg.effective_vi {
@@ -430,16 +477,6 @@ fn sync_devices(st: &mut EngineLoopState) {
             filter_pointer_buttons_only(&file);
             st.devices.push(OpenedDevice { node, file, kind: DeviceKind::Pointer });
         }
-    }
-}
-
-fn erase_style(cfg: &EngineRuntimeConfig) -> EraseStyle {
-    if cfg.shift_backspace {
-        EraseStyle::ShiftBackspace
-    } else if cfg.inline_completion {
-        EraseStyle::OverCompletion
-    } else {
-        EraseStyle::Backspace
     }
 }
 
