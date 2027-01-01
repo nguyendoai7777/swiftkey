@@ -1,6 +1,7 @@
 //! Luồng `swiftkey-input`: hook bàn phím toàn cục (`WH_KEYBOARD_LL`) ⇒ [`KeyEngine`] ⇒ `SendInput`, kèm theo dõi đổi cửa sổ.
 //!
-//! Hook chuột chỉ gắn khi đang có từ gõ dở (bấm chuột ⇒ quên từ đó): lúc chơi game / rê chuột không tốn CPU.
+//! Hook chuột chỉ gắn khi đang có từ gõ dở hoặc đang coi là chat trong game (bấm chuột ⇒ quên từ, khép chat): còn lại không
+//! tốn CPU.
 
 use std::cell::RefCell;
 use std::ptr::null_mut;
@@ -23,7 +24,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
     HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, KillTimer, MSG, PM_NOREMOVE,
     PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_MOUSEMOVE, WM_QUIT, WM_TIMER,
+    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN,
+    WM_TIMER, WM_XBUTTONDOWN,
 };
 
 use super::DaemonEvent;
@@ -183,10 +185,15 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && wparam as u32 != WM_MOUSEMOVE {
+        let click = matches!(wparam as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
         with_state(|st| {
             st.take_late();
-            st.engine.forget_word();
-            st.set_mouse_watch(false);
+            if click {
+                st.engine.on_click();
+            } else {
+                st.engine.forget_word();
+            }
+            st.set_mouse_watch(st.engine.watches_mouse());
         });
     }
     // SAFETY: chuyển nguyên tham số cho hook kế tiếp.
@@ -283,7 +290,7 @@ impl HookState {
             self.engine.forget_word();
             swallow = false;
         }
-        self.set_mouse_watch(self.engine.has_pending_text());
+        self.set_mouse_watch(self.engine.watches_mouse());
         swallow
     }
 

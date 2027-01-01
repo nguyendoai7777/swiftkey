@@ -94,6 +94,17 @@ impl KeyEngine {
         self.telex.clear();
     }
 
+    /// Bấm nút chuột: con trỏ đã dời, và trong trận thì coi như đang đánh chứ không còn chat.
+    pub fn on_click(&mut self) {
+        self.telex.clear();
+        self.chat.close();
+    }
+
+    /// Cần nghe chuột: đang nhớ chữ, hoặc đang coi là chat trong game.
+    pub fn watches_mouse(&self) -> bool {
+        self.has_pending_text() || self.chat.is_open()
+    }
+
     pub fn on_window_change(&mut self) {
         self.telex.clear();
         self.activity.reset();
@@ -327,6 +338,24 @@ mod tests {
         b.text(keys);
         assert_eq!(b.reached_app, keys.len());
         assert_ne!(b.screen, keys, "Telex still applies");
+    }
+
+    /// `Enter` lẻ làm tưởng chat đang mở: bấm chuột (đang đánh) phải đưa phím về đi thẳng.
+    #[test]
+    fn a_click_in_game_stops_composing_after_a_stray_enter() {
+        const ENTER: u16 = 28;
+        let mut b = Bench::new(true);
+        b.engine.cfg.in_game = true;
+        b.tap(ENTER);
+        assert!(b.engine.watches_mouse(), "an open chat listens for clicks before any letter");
+        b.screen.clear();
+        b.text("ee");
+        assert_eq!(b.screen, "ê");
+        b.engine.on_click();
+        assert!(!b.engine.watches_mouse());
+        b.screen.clear();
+        b.text("eee");
+        assert_eq!(b.screen, "eee");
     }
 
     /// Ký tự Unicode từ phần mềm remote cũng bỏ dấu được.

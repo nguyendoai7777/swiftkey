@@ -1,8 +1,8 @@
 //! Trong trận vẫn ở chế độ VI, nhưng chỉ khi khung chat mở mới bỏ dấu / gõ tắt: lúc đánh thì không phát thêm phím nào vào game.
 //!
 //! Không đọc được khung chat của game, nên suy từ phím: LoL, TFT, AoE đều mở chat bằng `Enter`, gửi / đóng bằng `Enter` hoặc
-//! `Esc`. Suy sai thì tự khép sau [`CHAT_IDLE`], và cũng không mất phím:
-//! `KeyEngine` không nuốt phím nào khi `in_game`.
+//! `Esc`. Suy sai (một `Enter` lẻ) mà để mở giữa trận thì bỏ dấu chèn xoá lùi vào game, rớt phím kỹ năng ⇒ bấm chuột là khép
+//! ngay (đang đánh thì bấm liên tục, đang chat thì hiếm khi); không thì tự khép sau [`CHAT_IDLE`].
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,10 @@ pub struct GameChatGate {
 }
 
 impl GameChatGate {
+    pub fn is_open(&self) -> bool {
+        self.active_at.is_some()
+    }
+
     pub fn close(&mut self) {
         self.active_at = None;
     }
